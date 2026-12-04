@@ -180,7 +180,10 @@ export class BrViewRooms extends LitElement {
           >
         </div>
         <div class="summary">
-          <span>${t("rooms.sensors", { n: c.presence_sensors?.length ?? 0 })}</span
+          <span
+            >${t("rooms.sensors", {
+              n: (c.presence_sensors?.length ?? 0) + (c.passage_sensors?.length ?? 0),
+            })}</span
           ><span>${t("rooms.lights", { n: room.lights.length })}</span><span>${sensor}</span>
         </div>
       </div>

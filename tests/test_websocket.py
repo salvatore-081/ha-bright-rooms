@@ -191,6 +191,9 @@ async def test_schema(
         "name",
         "area",
         "presence_sensors",
+        "passage_sensors",
+        "passage_wait",
+        "passage_close_ends",
         "auto_neighbors",
         "neighbor_zones",
         "zone_sensors",
@@ -209,6 +212,7 @@ async def test_schema(
         "brightness_min",
         "brightness_dark_lux",
         "brightness_full_lux",
+        "keep_manual",
         "empty_wait",
         "zone_wait",
         "dim_percent",
@@ -559,7 +563,7 @@ def test_versions_match() -> None:
         (root / "custom_components/bright_rooms/manifest.json").read_text()
     )
     frontend = json.loads((root / "frontend/package.json").read_text())
-    assert manifest["version"] == frontend["version"] == "0.2.3"
+    assert manifest["version"] == frontend["version"] == "0.3.0"
 
 
 async def test_schedule_save_and_round_trip(

@@ -30,6 +30,13 @@ CONF_NAME: Final = "name"
 CONF_AREA: Final = "area"
 CONF_PRESENCE_SENSORS: Final = "presence_sensors"
 CONF_ZONE_SENSORS: Final = "zone_sensors"
+# Doors and windows: an opening gives a window of presence, not occupancy.
+CONF_PASSAGE_SENSORS: Final = "passage_sensors"
+CONF_PASSAGE_WAIT: Final = "passage_wait"
+# Closing a passage sensor ends the window (someone went through and closed it).
+CONF_PASSAGE_CLOSE_ENDS: Final = "passage_close_ends"
+# A light turned on by someone else in an empty zone stays on until a departure.
+CONF_KEEP_MANUAL: Final = "keep_manual"
 # Presence sensors of the other zones of the same area count as nearby presence.
 CONF_AUTO_NEIGHBORS: Final = "auto_neighbors"
 # Zones (of any area) whose presence sensors count as nearby presence.
@@ -60,6 +67,9 @@ CONF_SCHEDULE: Final = "schedule"
 ROOM_DEFAULTS: Final[dict[str, object]] = {
     CONF_AUTO_NEIGHBORS: True,
     CONF_AUTO_OTHER_LIGHTS: True,
+    CONF_PASSAGE_WAIT: 300,
+    CONF_PASSAGE_CLOSE_ENDS: True,
+    CONF_KEEP_MANUAL: False,
     CONF_ON_DELAY: 0,
     CONF_ONLY_WHEN_DARK: True,
     CONF_DARK_BELOW: 40,

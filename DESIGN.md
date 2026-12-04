@@ -35,8 +35,26 @@ keys and in the engine's text means a light zone, unless it says area.
   3. `zone_sensors`: an extra list of binary sensors ("nearby presence" / "presenze vicine").
 
   A band's `zone_sensors` override, when not null, replaces the whole effective set (`[]` = none).
-- **Occupied**: at least one of the room's presence sensors is `on`. Unavailable/unknown sensors are
-  ignored; if all are unavailable the room's occupancy is `None` and nothing is started or stopped by it.
+- **Occupied**: at least one of the room's presence sensors is `on`, or a **passage window** is open.
+  Unavailable/unknown sensors are ignored; if all presence sensors are unavailable (in a zone with passage
+  sensors only: all passage sensors) and no window is open, the room's occupancy is `None` and nothing is
+  started or stopped by it.
+- **Passage sensors** (0.3.0, `passage_sensors`): binary sensors of doors and windows (`on` = open). An
+  opening (`off → on` seen while running, not to or from unavailable) opens a window of presence of
+  `passage_wait` s; a new opening starts it again. A sensor that stays open does not extend it: when the
+  window ends with nobody detected by a presence sensor, it is a departure (step 2). With
+  `passage_close_ends` (default true) a closing (`on → off`) ends the window at once, and is a departure
+  also when the zone was already empty (a light turned on by hand goes off after the empty wait, like at the
+  end of a stay); without it a closing changes nothing. A door open at startup is not an opening. Passage
+  sensors are never nearby presence for other zones (neighbours use presence sensors only), and a sensor
+  cannot be both a presence and a passage sensor of a zone. The startup grace waits for them too. An
+  opening while the occupancy is `None` (every presence sensor unavailable) is an arrival all the same.
+- **Lights turned on by hand** (0.3.0, `keep_manual`, default false): a room light switched on by someone
+  else while the zone is not occupied is not turned off by the empty-room rule (step 2); it goes off at the
+  next departure edge (presence falling, the window ending, or a closing with `passage_close_ends`), or by
+  the bright rule. The flag is cleared when every room light is off, at an arrival and at a departure.
+  At startup (also a reload, which forgets an open window) lights found on in a zone not occupied count as
+  turned on by hand: no startup turn-off for them.
 - **Zone sensors** (in keys and texts below: `zone_sensors`, `zone_wait`, `zone_occupied`): the effective
   neighbouring sensors above. While one is `on`, turning off waits longer.
 - **Raw lux**: the state of the room's illuminance sensor (optional).
@@ -76,7 +94,11 @@ keys and in the engine's text means a light zone, unless it says area.
 |---|---|---|---|
 | `name` | text | required | Name of the room, unique ignoring case (first field of the form) |
 | `area` | area id | required | Where the room's device goes; may be shared by several rooms |
-| `presence_sensors` | list of binary_sensor | required (≥1) | Union = occupied |
+| `presence_sensors` | list of binary_sensor | `[]` | Union = occupied; at least one presence or passage sensor |
+| `passage_sensors` | list of binary_sensor | `[]` | Doors and windows: an opening opens a window of presence |
+| `passage_wait` | s, 10–3600 | 300 | Length of the window of presence of an opening |
+| `passage_close_ends` | bool | true | A closing ends the window and is a departure |
+| `keep_manual` | bool | false | A light turned on by someone else in an empty zone stays on until a departure |
 | `auto_neighbors` | bool | true | The other zones of the same area count as nearby presence |
 | `neighbor_zones` | list of zone ids | `[]` | Zones (any area) whose presence sensors count as nearby presence |
 | `zone_sensors` | list of binary_sensor | `[]` | Extra nearby presence ("presenze vicine"), extends the wait before turning off |
@@ -103,7 +125,7 @@ keys and in the engine's text means a light zone, unless it says area.
 | `schedule` | list of bands | `[]` | Bands by time and/or light (below); edited in the panel, not in the ha-form schema |
 
 Validation errors (keys for translations): `name_taken` (another zone has the same name, ignoring case),
-`neighbor_invalid` (`neighbor_zones` must be existing zone ids other than the zone itself), `no_presence`, `no_lights`, `bright_not_above_dark`,
+`neighbor_invalid` (`neighbor_zones` must be existing zone ids other than the zone itself), `no_presence` (no presence and no passage sensor), `passage_is_presence` (a sensor in both lists), `no_lights`, `bright_not_above_dark`,
 `brightness_lux_order` (`brightness_full_lux` must be > `brightness_dark_lux`), `light_in_other_room` (a light
 can belong to one room only), `schedule_invalid` (below).
 
@@ -268,7 +290,8 @@ Every action records `last_action` = `{action, reason, at, detail}` with `action
 `presence_always`, `became_dark`, `light_back`, `bright`, `empty`, `zone_timeout`, `presence_back`,
 `changed_by_someone_else`, `not_dark`, `lights_already_on`, `disabled`. `detail` is null except for `failed`.
 `skipped_on` is recorded when presence arrives but the lights are not turned on (`not_dark`).
-`deadline`: ISO time of the next timed step (end of the wait, of the dimming, of the bright timer), or null.
+`deadline`: ISO time of the next timed step (end of the wait, of the dimming, of the bright timer, or of
+the passage window while a light is on and no turn-off sequence runs), or null.
 
 ### Details fixed by the implementation
 
@@ -337,7 +360,8 @@ Types are in `frontend/src/types.ts`; snake_case keys as below.
   RoomSnapshot = {
     id: subentry_id, name: str, area_id: str, enabled: bool, config: {room settings},
     status: "disabled"|"off"|"on"|"waiting"|"dimmed",
-    occupied: bool|null, zone_occupied: bool, raw_lux: number|null, ambient: number|null,
+    occupied: bool|null, zone_occupied: bool, passage_until: iso|null,  // end of the passage window
+    raw_lux: number|null, ambient: number|null,
     held: bool, dark: bool|null, deadline: iso|null,
     last_action: {action, reason, at, detail: str|null}|null,
     goal: "on"|"off"|null,         // what Bright Rooms is still trying to reach
@@ -406,6 +430,6 @@ opens the panel room page. Visual editor (title, rooms).
 As Tidy Rooms: `hacs.json` with `zip_release` and `filename: bright_rooms.zip`, minimum Home Assistant
 `2026.10.0`; workflows Tests (pytest with `pytest-homeassistant-custom-component`, frontend lint, typecheck,
 vitest, build), Validate (HACS action, hassfest), Release (checks the tag against `manifest.json` and
-`frontend/package.json`, builds, uploads the zip). Version 0.2.3. `manifest.json`: `single_config_entry`
+`frontend/package.json`, builds, uploads the zip). Version 0.3.0. `manifest.json`: `single_config_entry`
 true, `integration_type` "service", `iot_class` "calculated", `dependencies` ["light"],
 `after_dependencies` ["frontend", "http", "websocket_api"]. Brand icon in `custom_components/bright_rooms/brand`.

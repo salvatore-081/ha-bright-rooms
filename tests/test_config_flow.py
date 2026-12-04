@@ -17,6 +17,7 @@ from custom_components.bright_rooms.const import (
     CONF_LEARN_WEIGHT,
     CONF_LIGHTS,
     CONF_NAME,
+    CONF_PASSAGE_SENSORS,
     CONF_PRESENCE_SENSORS,
     CONF_SETTLE_SECONDS,
     DOMAIN,
@@ -177,3 +178,29 @@ async def test_options(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_SETTLE_SECONDS] == 40
     assert entry.options[CONF_LEARN_WEIGHT] == 0.5
+
+
+async def test_room_with_passage_sensors_only(hass: HomeAssistant) -> None:
+    entry = await _create(hass)
+    area = ar.async_get(hass).async_create("Box")
+
+    async def add(data):
+        result = await hass.config_entries.subentries.async_init(
+            (entry.entry_id, SUBENTRY_ROOM), context={"source": SOURCE_USER}
+        )
+        return await hass.config_entries.subentries.async_configure(
+            result["flow_id"], data
+        )
+
+    data = _room(area.id, name="Box")
+    data[CONF_PASSAGE_SENSORS] = ["binary_sensor.a"]
+    result = await add(data)
+    assert result["errors"] == {CONF_PASSAGE_SENSORS: "passage_is_presence"}
+
+    del data[CONF_PRESENCE_SENSORS]
+    data[CONF_PASSAGE_SENSORS] = ["binary_sensor.door"]
+    result = await add(data)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    subentry = next(iter(entry.subentries.values()))
+    assert subentry.data[CONF_PASSAGE_SENSORS] == ["binary_sensor.door"]
+    assert subentry.data["passage_wait"] == 300

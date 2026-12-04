@@ -27,6 +27,7 @@ from .const import (
     CONF_DIM_WAIT,
     CONF_EMPTY_WAIT,
     CONF_ILLUMINANCE_SENSOR,
+    CONF_KEEP_MANUAL,
     CONF_LEARN_AMBIENT_MAX,
     CONF_LEARN_MIN_PREVIOUS,
     CONF_LEARN_WEIGHT,
@@ -39,6 +40,9 @@ from .const import (
     CONF_ON_WHEN_DARK,
     CONF_ONLY_WHEN_DARK,
     CONF_OTHER_LIGHTS,
+    CONF_PASSAGE_CLOSE_ENDS,
+    CONF_PASSAGE_SENSORS,
+    CONF_PASSAGE_WAIT,
     CONF_PRESENCE_SENSORS,
     CONF_SCHEDULE,
     CONF_SETTLE_SECONDS,
@@ -60,6 +64,7 @@ LIGHTS_SELECTOR = selector.EntitySelector(
 # Whole numbers (the number selector gives floats).
 INT_FIELDS = {
     CONF_ON_DELAY,
+    CONF_PASSAGE_WAIT,
     CONF_DARK_BELOW,
     CONF_BRIGHT_ABOVE,
     CONF_BRIGHT_MINUTES,
@@ -143,6 +148,9 @@ def room_schema(zones: list[tuple[str, str]] | None = None) -> vol.Schema:
             vol.Required(CONF_NAME): selector.TextSelector(),
             vol.Required(CONF_AREA): selector.AreaSelector(),
             vol.Optional(CONF_PRESENCE_SENSORS): SENSORS_SELECTOR,
+            vol.Optional(CONF_PASSAGE_SENSORS): SENSORS_SELECTOR,
+            vol.Required(CONF_PASSAGE_WAIT): _number(3600, "s", min_value=10),
+            vol.Required(CONF_PASSAGE_CLOSE_ENDS): selector.BooleanSelector(),
             vol.Required(CONF_AUTO_NEIGHBORS): selector.BooleanSelector(),
             vol.Optional(CONF_NEIGHBOR_ZONES): neighbors,
             vol.Optional(CONF_ZONE_SENSORS): SENSORS_SELECTOR,
@@ -165,6 +173,7 @@ def room_schema(zones: list[tuple[str, str]] | None = None) -> vol.Schema:
             vol.Required(CONF_BRIGHTNESS_MIN): _percent(),
             vol.Required(CONF_BRIGHTNESS_DARK_LUX): _lux(),
             vol.Required(CONF_BRIGHTNESS_FULL_LUX): _lux(),
+            vol.Required(CONF_KEEP_MANUAL): selector.BooleanSelector(),
             vol.Required(CONF_EMPTY_WAIT): _number(3600, "s"),
             vol.Required(CONF_ZONE_WAIT): _number(3600, "s"),
             vol.Required(CONF_DIM_PERCENT): _percent(),
@@ -190,7 +199,12 @@ def room_title(
 
 
 # Optional lists saved as given: an explicit [] is stored, so it clears them.
-LIST_FIELDS = {CONF_ZONE_SENSORS, CONF_NEIGHBOR_ZONES, CONF_OTHER_LIGHTS}
+LIST_FIELDS = {
+    CONF_ZONE_SENSORS,
+    CONF_NEIGHBOR_ZONES,
+    CONF_OTHER_LIGHTS,
+    CONF_PASSAGE_SENSORS,
+}
 
 
 def _clean(data: dict[str, Any]) -> dict[str, Any]:
@@ -219,6 +233,7 @@ def room_config(data: dict[str, Any]) -> dict[str, Any]:
     """Every room setting, defaults included (the panel's `config`)."""
     return {
         CONF_PRESENCE_SENSORS: [],
+        CONF_PASSAGE_SENSORS: [],
         CONF_ZONE_SENSORS: [],
         CONF_NEIGHBOR_ZONES: [],
         CONF_LIGHTS: [],
@@ -256,8 +271,12 @@ def validate_room(
         if room_title(hass, dict(sub.data), sub.title).casefold() == name:
             errors[CONF_NAME] = "name_taken"
         other_lights.update(sub.data.get(CONF_LIGHTS) or [])
-    if not data.get(CONF_PRESENCE_SENSORS):
+    if not data.get(CONF_PRESENCE_SENSORS) and not data.get(CONF_PASSAGE_SENSORS):
         errors[CONF_PRESENCE_SENSORS] = "no_presence"
+    if set(data.get(CONF_PRESENCE_SENSORS) or ()) & set(
+        data.get(CONF_PASSAGE_SENSORS) or ()
+    ):
+        errors[CONF_PASSAGE_SENSORS] = "passage_is_presence"
     if not data.get(CONF_LIGHTS):
         errors[CONF_LIGHTS] = "no_lights"
     elif other_lights.intersection(data[CONF_LIGHTS]):

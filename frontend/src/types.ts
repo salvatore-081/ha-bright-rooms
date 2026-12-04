@@ -64,6 +64,13 @@ export interface RoomConfig {
   name: string;
   area: string;
   presence_sensors: string[];
+  /** Doors and windows: an opening counts as presence for passage_wait s. */
+  passage_sensors?: string[];
+  passage_wait?: number;
+  /** Closing a passage sensor ends the presence. */
+  passage_close_ends?: boolean;
+  /** A light turned on by hand in an empty zone stays on until a departure. */
+  keep_manual?: boolean;
   zone_sensors?: string[];
   lights: string[];
   illuminance_sensor?: string | null;
@@ -126,6 +133,8 @@ export interface RoomSnapshot {
   dark: boolean | null;
   /** ISO time of the next timed step. */
   deadline: string | null;
+  /** ISO time when the presence of the last opening of a passage sensor ends. */
+  passage_until?: string | null;
   last_action: LastAction | null;
   /** What Bright Rooms is still trying to reach (retries, lights coming back). */
   goal?: "on" | "off" | null;

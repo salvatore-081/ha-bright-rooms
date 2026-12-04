@@ -71,6 +71,7 @@ from .const import (
     CONF_DIM_WAIT,
     CONF_EMPTY_WAIT,
     CONF_ILLUMINANCE_SENSOR,
+    CONF_KEEP_MANUAL,
     CONF_LEARN_AMBIENT_MAX,
     CONF_LEARN_MIN_PREVIOUS,
     CONF_LEARN_WEIGHT,
@@ -83,6 +84,9 @@ from .const import (
     CONF_ON_WHEN_DARK,
     CONF_ONLY_WHEN_DARK,
     CONF_OTHER_LIGHTS,
+    CONF_PASSAGE_CLOSE_ENDS,
+    CONF_PASSAGE_SENSORS,
+    CONF_PASSAGE_WAIT,
     CONF_PRESENCE_SENSORS,
     CONF_SCHEDULE,
     CONF_SETTLE_SECONDS,
@@ -143,6 +147,10 @@ class RoomConfig:
 
     area_id: str
     presence_sensors: tuple[str, ...]
+    passage_sensors: tuple[str, ...]
+    passage_wait: float
+    passage_close_ends: bool
+    keep_manual: bool
     zone_sensors: tuple[str, ...]
     auto_neighbors: bool
     neighbor_zones: tuple[str, ...]
@@ -175,6 +183,10 @@ class RoomConfig:
         return cls(
             area_id=d[CONF_AREA],
             presence_sensors=tuple(d.get(CONF_PRESENCE_SENSORS) or ()),
+            passage_sensors=tuple(d.get(CONF_PASSAGE_SENSORS) or ()),
+            passage_wait=float(d[CONF_PASSAGE_WAIT]),
+            passage_close_ends=bool(d[CONF_PASSAGE_CLOSE_ENDS]),
+            keep_manual=bool(d[CONF_KEEP_MANUAL]),
             zone_sensors=tuple(d.get(CONF_ZONE_SENSORS) or ()),
             auto_neighbors=bool(d[CONF_AUTO_NEIGHBORS]),
             neighbor_zones=tuple(d.get(CONF_NEIGHBOR_ZONES) or ()),
@@ -321,6 +333,10 @@ class RoomEngine:
         # (true at start: no arrival seen yet).
         self._off_by_someone_else = True
         self._startup_check = False
+        # End of the window of presence opened by a passage sensor.
+        self._passage_until: datetime | None = None
+        # A light was turned on by someone else while the zone was not occupied.
+        self._manual_on = False
         self._last_change: dict[str, datetime] = {}
         self._own_contexts: deque[str] = deque(maxlen=64)
         self._expect: dict[str, tuple[str, datetime]] = {}
@@ -337,8 +353,13 @@ class RoomEngine:
         self._update_ambient(now, initial=True)
         self.zone_occupied = self._zone()
         cfg = self.cfg
+        # Lights found on in an empty zone: as if turned on by hand.
+        self._manual_on = (
+            cfg.keep_manual and self.occupied is not True and bool(self._lights_on())
+        )
         watched = {
             *cfg.presence_sensors,
+            *cfg.passage_sensors,
             *self._all_zone_sensors(),
             *cfg.lights,
             *self._other_lights,
@@ -385,11 +406,30 @@ class RoomEngine:
     # ---------------------------------------------------------------- inputs
 
     def _occupancy(self) -> bool | None:
-        states = [self.hass.states.get(e) for e in self.cfg.presence_sensors]
+        """Occupied: a presence sensor on, or a passage window open.
+
+        None (nothing started or stopped by it) when every presence sensor is
+        unavailable, or, in a zone with passage sensors only, every passage
+        sensor; an open window is occupied all the same.
+        """
+        if self._passage_until is not None:
+            return True
+        cfg = self.cfg
+        states = [self.hass.states.get(e) for e in cfg.presence_sensors]
         valid = [s for s in states if _available(s)]
-        if not valid:
-            return None
-        return any(s.state == STATE_ON for s in valid)
+        if any(s.state == STATE_ON for s in valid):
+            return True
+        if cfg.presence_sensors:
+            return False if valid else None
+        if any(_available(self.hass.states.get(e)) for e in cfg.passage_sensors):
+            return False
+        return None
+
+    def _presence_on(self) -> bool:
+        return any(
+            (s := self.hass.states.get(e)) is not None and s.state == STATE_ON
+            for e in self.cfg.presence_sensors
+        )
 
     def neighbors(self) -> dict[str, list[str]]:
         """Nearby presence: the zone's neighbouring sensors, by origin.
@@ -529,6 +569,8 @@ class RoomEngine:
             self._update_ambient(now)
         if entity_id in cfg.presence_sensors:
             self._on_presence(now)
+        if entity_id in cfg.passage_sensors:
+            self._on_passage(old, new, now)
         if entity_id in self._all_zone_sensors():
             self._on_zone(now)
         self._check_empty_lights_on(now)
@@ -550,6 +592,7 @@ class RoomEngine:
             or self._seq is not None
             or self._pending_on
             or self._startup_check
+            or (self.cfg.keep_manual and self._manual_on)
             or (goal is not None and goal.state == STATE_OFF and not goal.warned)
             or (self._reentry is not None and self._reentry.in_flight)
             or not self._lights_on()
@@ -589,9 +632,13 @@ class RoomEngine:
         ):
             if new is not None and new.state == STATE_OFF and self.occupied is True:
                 self._off_by_someone_else = True
+            if new is not None and new.state == STATE_ON and self.occupied is not True:
+                self._manual_on = True
             self._changed_by_someone_else(now)
-        if self._seq is not None and not self._lights_on():
-            self._end_sequence()
+        if not self._lights_on():
+            self._manual_on = False
+            if self._seq is not None:
+                self._end_sequence()
         self._update_ambient(now)
         if kind == "available":
             self._on_light_back(entity_id)
@@ -650,6 +697,54 @@ class RoomEngine:
             self._check_startup()
         self._check_goal_reason()
 
+    def _on_passage(self, old: State | None, new: State | None, now: datetime) -> None:
+        """A door or window: an opening opens a window of presence.
+
+        Only transitions seen while running count (not to or from
+        unavailable). A closing ends the window with `passage_close_ends`, and
+        is then a departure even when the zone was already empty (a light
+        turned on by hand goes off as at the end of a stay).
+        """
+        opened = (
+            old is not None
+            and new is not None
+            and old.state == STATE_OFF
+            and new.state == STATE_ON
+        )
+        closed = (
+            old is not None
+            and new is not None
+            and old.state == STATE_ON
+            and new.state == STATE_OFF
+        )
+        if opened:
+            was = self.occupied
+            self._passage_until = now + timedelta(seconds=self.cfg.passage_wait)
+            self._schedule("passage", self.cfg.passage_wait, self._passage_end)
+            self._on_presence(now)
+            if was is None:
+                # Presence sensors unavailable: the opening is an arrival anyway.
+                self._end_startup_check()
+                self._on_arrival(now)
+            return
+        elif closed and self.cfg.passage_close_ends:
+            self._passage_until = None
+            self._cancel("passage")
+            was = self.occupied
+            self._on_presence(now)
+            if was is not True and self.occupied is False and self._seq is None:
+                self._end_startup_check()
+                self._on_leave(now)
+            return
+        self._on_presence(now)
+
+    @callback
+    def _passage_end(self) -> None:
+        """The window of presence of a passage is over."""
+        self._passage_until = None
+        self._on_presence(dt_util.utcnow())
+        self._check_empty_lights_on(dt_util.utcnow())
+
     # --------------------------------------------------------------- startup
 
     def _check_startup(self) -> None:
@@ -657,7 +752,8 @@ class RoomEngine:
         if not self._startup_check:
             return
         if not all(
-            _available(self.hass.states.get(e)) for e in self.cfg.presence_sensors
+            _available(self.hass.states.get(e))
+            for e in (*self.cfg.presence_sensors, *self.cfg.passage_sensors)
         ):
             self._cancel("startup")
             return
@@ -672,7 +768,7 @@ class RoomEngine:
     def _startup_done(self) -> None:
         """Found empty with lights on after a start: turn off as usual."""
         self._startup_check = False
-        if self.occupied is False and self._seq is None:
+        if self.occupied is False and self._seq is None and not self._manual_on:
             self._on_leave(dt_util.utcnow())
 
     def _on_zone(self, now: datetime) -> None:
@@ -693,6 +789,7 @@ class RoomEngine:
 
     def _on_arrival(self, now: datetime) -> None:
         self._off_by_someone_else = False
+        self._manual_on = False
         r = self._reentry
         if r is not None and self.enabled and now <= r.until:
             if r.in_flight:
@@ -813,6 +910,7 @@ class RoomEngine:
 
     def _on_leave(self, now: datetime) -> None:
         self._cancel_pending_on()
+        self._manual_on = False
         if self._reentry is not None:
             self._reentry.arrived = False  # gone again before the lights went off
         if not self.enabled or not self._lights_on():
@@ -1474,6 +1572,13 @@ class RoomEngine:
             times.append(self._seq.deadline)
         if self._bright_deadline is not None and self._lights_on():
             times.append(self._bright_deadline)
+        if (
+            self._passage_until is not None
+            and self._seq is None
+            and self._lights_on()
+            and not self._presence_on()
+        ):
+            times.append(self._passage_until)
         return min(times) if times else None
 
     @property
@@ -1530,6 +1635,7 @@ class RoomEngine:
             "status": self.status.value,
             "occupied": self.occupied,
             "zone_occupied": self.zone_occupied,
+            "passage_until": _iso(self._passage_until),
             "raw_lux": self.raw_lux,
             "ambient": self.ambient,
             "held": self.held,

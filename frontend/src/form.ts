@@ -73,7 +73,13 @@ export const ROOM_GROUPS: { key: string; icon: string; fields: string[] }[] = [
   {
     key: "presence",
     icon: "mdi:motion-sensor",
-    fields: ["presence_sensors", "on_delay"],
+    fields: [
+      "presence_sensors",
+      "passage_sensors",
+      "passage_wait",
+      "passage_close_ends",
+      "on_delay",
+    ],
   },
   // Drawn by the editor itself (other zones), with these fields in an ha-form.
   { key: "neighbors", icon: "mdi:account-multiple-outline", fields: ["zone_sensors"] },
@@ -100,7 +106,7 @@ export const ROOM_GROUPS: { key: string; icon: string; fields: string[] }[] = [
   {
     key: "off",
     icon: "mdi:lightbulb-off-outline",
-    fields: ["empty_wait", "zone_wait", "dim_percent", "dim_wait", "transition"],
+    fields: ["keep_manual", "empty_wait", "zone_wait", "dim_percent", "dim_wait", "transition"],
   },
 ];
 

@@ -52,6 +52,10 @@ describe("countdowns", () => {
     expect(deadlineTemplate(room({ status: "on" }), it_)).toBe(
       "Spente per la luce del giorno tra {time}",
     );
+    const opening = room({ status: "on" });
+    expect(deadlineTemplate({ ...opening, passage_until: opening.deadline }, it_)).toBe(
+      "Fine della presenza dall'apertura tra {time}",
+    );
     expect(deadlineTemplate(room({ deadline: null }), en)).toBeNull();
   });
 });

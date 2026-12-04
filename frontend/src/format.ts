@@ -223,7 +223,7 @@ export const deadlineTemplate = (room: RoomSnapshot, t: Localize): string | null
     case "dimmed":
       return t("deadline.off");
     case "on":
-      return t("deadline.bright");
+      return t(room.passage_until === room.deadline ? "deadline.passage" : "deadline.bright");
     default:
       return t("deadline.next");
   }
