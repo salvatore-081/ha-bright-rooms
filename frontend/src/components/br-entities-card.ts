@@ -14,6 +14,26 @@ interface CardHelpers {
   createCardElement(config: Record<string, unknown>): LovelaceCard | Promise<LovelaceCard>;
 }
 
+/**
+ * Row names without the words every name starts with (usually the device's
+ * name): "Desk sensor Range 1", "Desk sensor Delay" → "Range 1", "Delay".
+ * Names are left whole when nothing would remain of one of them.
+ */
+export const shortNames = (names: string[]): string[] => {
+  const words = names.map((n) => n.split(/\s+/).filter(Boolean));
+  let common = 0;
+  while (
+    words.length > 0 &&
+    words.every((w) => w.length > common + 1 && w[common] === words[0][common])
+  )
+    common++;
+  return words.map((w, i) => {
+    if (common === 0) return names[i];
+    const rest = w.slice(common).join(" ");
+    return rest.charAt(0).toUpperCase() + rest.slice(1);
+  });
+};
+
 const cardHelpers = (): Promise<CardHelpers> | undefined =>
   (window as unknown as { loadCardHelpers?: () => Promise<CardHelpers> }).loadCardHelpers?.();
 
@@ -30,6 +50,8 @@ export class BrEntitiesCard extends LitElement {
   static styles = css`
     :host {
       display: block;
+      min-width: 0;
+      overflow: hidden;
     }
     .unavailable {
       color: var(--secondary-text-color, #727272);
@@ -50,9 +72,15 @@ export class BrEntitiesCard extends LitElement {
     try {
       const helpers = await cardHelpers();
       if (!helpers) throw new Error("no card helpers");
+      const names = this.entities.map(
+        (e) => (this.hass?.states?.[e]?.attributes?.friendly_name as string | undefined) ?? e,
+      );
+      const short = this.entities.length > 1 ? shortNames(names) : names;
       const card = await helpers.createCardElement({
         type: "entities",
-        entities: this.entities,
+        entities: this.entities.map((entity, i) =>
+          short[i] === names[i] ? entity : { entity, name: short[i] },
+        ),
         state_color: false,
       });
       if (key !== this._builtFor) return;

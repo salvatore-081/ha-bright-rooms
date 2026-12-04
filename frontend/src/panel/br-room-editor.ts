@@ -126,7 +126,15 @@ export class BrRoomEditor extends LitElement {
       .side,
       .forms {
         display: grid;
+        /* A track that can shrink: long entity names in a card must not
+           widen the column (and scroll the page sideways). */
+        grid-template-columns: minmax(0, 1fr);
         gap: var(--br-gap);
+        min-width: 0;
+      }
+      .side > *,
+      .forms > * {
+        min-width: 0;
       }
       .section h2 {
         display: flex;
