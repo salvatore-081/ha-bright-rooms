@@ -1,7 +1,8 @@
-// The bands of a room, in order (the first active one wins): add, edit,
-// move, delete. Each band has conditions ("when": a time window and days,
-// the measured light) and overrides ("what changes"). Plain inputs, except
-// the zone sensors, which use ha-form's entity picker when it is loaded.
+// The rules of a zone ("bands" in the code), in order (the first active one
+// wins): add, edit, move, delete. Each rule has conditions ("when": a time
+// window and days, the measured light, an entity's state) and overrides
+// ("what changes"). Plain inputs, except the entity pickers (nearby sensors,
+// the entity condition), which use ha-form when it is loaded.
 
 import { element } from "../define";
 import { LitElement, css, html, nothing } from "lit";
@@ -10,6 +11,8 @@ import "./br-switch";
 import { confirmDialog } from "./br-confirm";
 import type { FormatContext } from "../format";
 import {
+  BRIGHTNESS_MAX,
+  BRIGHTNESS_MIN,
   DAYS,
   MAX_BANDS,
   ON_DELAY_MAX,
@@ -21,9 +24,10 @@ import {
   daysText,
 } from "../schedule";
 import { shared, tokens } from "../styles";
+import { entityName } from "../zones";
 import type { Band, BandLight, HomeAssistant } from "../types";
 
-/** A new band: when it is dark, with no override yet (one must be set). */
+/** A new rule: when it is dark, with no override yet (one must be set). */
 export const newBand = (): Band => ({
   name: null,
   start: null,
@@ -31,17 +35,25 @@ export const newBand = (): Band => ({
   days: [],
   light: "dark",
   light_room: null,
+  entity: null,
+  entity_state: null,
   on_delay: null,
   empty_wait: null,
   zone_wait: null,
   zone_sensors: null,
+  brightness: null,
+  block_on: null,
 });
+
+/** The rule's entity condition is shown (even half filled). */
+export const entityOn = (band: Band): boolean =>
+  (band.entity ?? null) !== null || (band.entity_state ?? null) !== null;
 
 /** The band's time condition is shown (a window or days, even half filled). */
 export const timeOn = (band: Band): boolean =>
   band.start !== null || band.end !== null || band.days.length > 0;
 
-type NumberKey = "on_delay" | "empty_wait" | "zone_wait";
+type NumberKey = "on_delay" | "empty_wait" | "zone_wait" | "brightness";
 
 @element("br-schedule-editor")
 export class BrScheduleEditor extends LitElement {
@@ -52,13 +64,15 @@ export class BrScheduleEditor extends LitElement {
   @property({ attribute: false }) bands: Band[] = [];
   /** The id of the band in force now. */
   @property({ attribute: false }) activeBand: string | null = null;
-  /** The room's own values, shown as placeholders. */
+  /** The zone's own values, shown as placeholders. */
   @property({ attribute: false }) roomValues = {
     on_delay: 0,
     empty_wait: 30,
     zone_wait: 150,
     zone_sensors: [] as string[],
   };
+  /** The zone's brightness at turn-on ("keep" or "ambient"), for the brightness placeholder. */
+  @property({ attribute: false }) brightnessMode = "keep";
   /** The rooms of the entry, for the light measured in another room. */
   @property({ attribute: false }) rooms: { id: string; name: string }[] = [];
   /** The room being edited (undefined for a new room). */
@@ -336,6 +350,7 @@ export class BrScheduleEditor extends LitElement {
     const summary = bandSummary(band, this.ctx, {
       roomNames: this._roomNames,
       roomId: this.roomId,
+      entityName: (id) => entityName(this.hass, id),
     });
     return html`<div
       class="band ${open ? "open" : ""} ${active ? "active" : ""} ${failed ? "error" : ""}"
@@ -410,10 +425,15 @@ export class BrScheduleEditor extends LitElement {
       <section class="group when">
         <h3>${t("band.when")}</h3>
         ${this._time(band, i, errors)} ${this._light(band, i, errors)}
+        ${this._entity(band, i, errors)}
       </section>
       <section class="group what">
         <h3>${t("band.what")}</h3>
+        ${this._switchRow(t("band.block_on"), band.block_on === true, (checked) =>
+          this._set(i, { block_on: checked ? true : null }),
+        )}
         <div class="fields">
+          ${this._number(band, i, "brightness", BRIGHTNESS_MAX, errors)}
           ${this._number(band, i, "on_delay", ON_DELAY_MAX, errors)}
           ${this._number(band, i, "empty_wait", WAIT_MAX, errors)}
           ${this._number(band, i, "zone_wait", WAIT_MAX, errors)}
@@ -426,7 +446,14 @@ export class BrScheduleEditor extends LitElement {
           ? html`<ul class="errors" role="alert">
               ${errors.map(
                 (e) =>
-                  html`<li>${t(`band_error.${e}`, { max: WAIT_MAX, max_on: ON_DELAY_MAX })}</li>`,
+                  html`<li>
+                    ${t(`band_error.${e}`, {
+                      max: WAIT_MAX,
+                      max_on: ON_DELAY_MAX,
+                      min_pct: BRIGHTNESS_MIN,
+                      max_pct: BRIGHTNESS_MAX,
+                    })}
+                  </li>`,
               )}
               ${fromSave ? html`<li>${fromSave}</li>` : nothing}
             </ul>`
@@ -559,23 +586,98 @@ export class BrScheduleEditor extends LitElement {
     </div>`;
   }
 
+  /** The entity condition: an entity and the state it must be in. */
+  private _entity(band: Band, i: number, errors: string[]) {
+    const { t } = this.ctx;
+    const on = entityOn(band);
+    const bad = (key: string) => errors.includes(key) || errors.includes("entity_pair");
+    const entity = band.entity ?? "";
+    return html`<div class="condition entity">
+      ${this._switchRow(t("band.entity_condition"), on, (checked) =>
+        this._set(
+          i,
+          checked ? { entity: "", entity_state: "" } : { entity: null, entity_state: null },
+        ),
+      )}
+      ${
+        on
+          ? html`<div class="fields">
+                ${
+                  this.formReady && this.hass
+                    ? html`<ha-form
+                        class="entity-picker"
+                        .hass=${this.hass}
+                        .data=${{ entity }}
+                        .schema=${[{ name: "entity", selector: { entity: {} } }]}
+                        .computeLabel=${() => t("band.field_entity")}
+                        .disabled=${this.disabled}
+                        @value-changed=${(ev: CustomEvent<{ value: { entity?: string } }>) =>
+                          this._set(i, { entity: ev.detail.value.entity ?? "" })}
+                      ></ha-form>`
+                    : html`<label class="field"
+                        >${t("band.field_entity")}
+                        <input
+                          class="entity-text"
+                          .value=${entity}
+                          placeholder="input_boolean.…"
+                          aria-invalid=${bad("entity") ? "true" : "false"}
+                          ?disabled=${this.disabled}
+                          @change=${(ev: Event) =>
+                            this._set(i, { entity: (ev.target as HTMLInputElement).value.trim() })}
+                        />
+                      </label>`
+                }
+                <label class="field"
+                  >${t("band.field_entity_state")}
+                  <input
+                    class="entity-state"
+                    .value=${band.entity_state ?? ""}
+                    placeholder="on"
+                    aria-invalid=${bad("entity_state") ? "true" : "false"}
+                    ?disabled=${this.disabled}
+                    @input=${(ev: Event) =>
+                      this._set(i, { entity_state: (ev.target as HTMLInputElement).value })}
+                  />
+                </label>
+              </div>
+              <div class="hint">${t("band.entity_hint")}</div>`
+          : nothing
+      }
+    </div>`;
+  }
+
+  private _placeholder(key: NumberKey): string {
+    const { t } = this.ctx;
+    if (key === "brightness")
+      return t(
+        this.brightnessMode === "ambient"
+          ? "band.room_brightness_ambient"
+          : "band.room_brightness_keep",
+      );
+    return t("band.room_value", { value: this.roomValues[key] });
+  }
+
   private _number(band: Band, i: number, key: NumberKey, max: number, errors: string[]) {
     const { t } = this.ctx;
     const value = band[key];
-    const bad =
-      errors.includes("no_override") ||
-      (key === "on_delay" ? errors.includes("on_delay_range") : errors.includes("wait_range"));
+    const range =
+      key === "on_delay"
+        ? "on_delay_range"
+        : key === "brightness"
+          ? "brightness_range"
+          : "wait_range";
+    const bad = errors.includes("no_override") || errors.includes(range);
     return html`<label class="field"
       >${t(`band.field_${key}`)}
       <input
         type="number"
         inputmode="numeric"
-        min="0"
+        min=${key === "brightness" ? BRIGHTNESS_MIN : 0}
         max=${max}
         step="1"
         data-key=${key}
         .value=${value === null || value === undefined ? "" : String(value)}
-        placeholder=${t("band.room_value", { value: this.roomValues[key] })}
+        placeholder=${this._placeholder(key)}
         aria-invalid=${bad ? "true" : "false"}
         ?disabled=${this.disabled}
         @input=${(ev: Event) => {

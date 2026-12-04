@@ -134,9 +134,18 @@ export const lightText = (light: LightSnapshot, t: Localize): string => {
 
 export const lightsOn = (room: RoomSnapshot) => room.lights.filter(isOn).length;
 
+/** Where the zone's dark and bright come from (default: its illuminance sensor). */
+export const darkSource = (room: RoomSnapshot): string => room.config.dark_source || "sensor";
+
+/** The zone measures its own ambient light: dark and bright from its own illuminance sensor. */
+export const hasOwnSensor = (room: RoomSnapshot): boolean =>
+  darkSource(room) === "sensor" && Boolean(room.config.illuminance_sensor);
+
 /** The ambient light as text: "35 lx", or why there is none. */
 export const ambientText = (room: RoomSnapshot, ctx: FormatContext): string => {
-  if (!room.config.illuminance_sensor) return ctx.t("lux.no_sensor");
+  const source = darkSource(room);
+  if (source === "sun") return ctx.t("lux.sun");
+  if (source === "sensor" && !room.config.illuminance_sensor) return ctx.t("lux.no_sensor");
   if (room.ambient === null) return ctx.t("lux.no_reading");
   return formatLux(room.ambient, ctx.language);
 };
@@ -216,8 +225,11 @@ export const deadlineTemplate = (room: RoomSnapshot, t: Localize): string | null
   if (!room.deadline) return null;
   switch (room.status) {
     case "waiting": {
+      // The warning is skipped at 100 % or with no time dimmed.
       const dims =
-        (room.config.dim_percent ?? 30) < 100 && room.lights.some((l) => l.dimmable && isOn(l));
+        (room.config.dim_percent ?? 30) < 100 &&
+        (room.config.dim_wait ?? 10) > 0 &&
+        room.lights.some((l) => l.dimmable && isOn(l));
       return t(dims ? "deadline.dims" : "deadline.off");
     }
     case "dimmed":
@@ -250,3 +262,50 @@ export const LAST_ACTION_ICONS: Record<string, string> = {
   skipped_on: "mdi:weather-sunny",
   failed: "mdi:alert-circle-outline",
 };
+
+// ------------------------------------------------------------- learning
+
+/** "Ambient light on hold: Floor lamp has no contribution yet…"; "" when nothing holds it. */
+export const blockedText = (room: RoomSnapshot, t: Localize): string => {
+  const ids = room.blocked_by ?? [];
+  if (!ids.length) return "";
+  const names = ids.map((id) => room.lights.find((l) => l.entity_id === id)?.name ?? id);
+  return t(names.length === 1 ? "room.blocked_one" : "room.blocked_many", {
+    lights: names.join(", "),
+  });
+};
+
+/** Why a light's last measurement was discarded, in words; "" when it was not. */
+export const rejectionText = (light: LightSnapshot, t: Localize): string => {
+  if (!light.last_rejection) return "";
+  const key = `rejection.${light.last_rejection}`;
+  const reason = t(key);
+  return t("contrib.last_rejection", {
+    reason: reason === key ? light.last_rejection : reason,
+  });
+};
+
+/** The measurement of the zone's lights: progress or last result; "" before any. */
+export const measureText = (room: RoomSnapshot, ctx: FormatContext): string => {
+  const m = room.measure;
+  if (!m) return "";
+  const { t } = ctx;
+  if (m.running) {
+    const name = m.light ? (room.lights.find((l) => l.entity_id === m.light)?.name ?? m.light) : "";
+    return name ? t("measure.running", { light: name }) : t("measure.starting");
+  }
+  if (!m.result) return "";
+  const key = `measure.result_${m.result}`;
+  const text = t(key, { when: formatDayTime(m.at, ctx) });
+  return text === key
+    ? t("measure.result_other", { when: formatDayTime(m.at, ctx), result: m.result })
+    : text;
+};
+
+/** Why the lights cannot be measured, or null when they can. */
+export const measureBlocker = (room: RoomSnapshot): "not_sensor" | "no_sensor" | null =>
+  darkSource(room) !== "sensor"
+    ? "not_sensor"
+    : room.config.illuminance_sensor
+      ? null
+      : "no_sensor";

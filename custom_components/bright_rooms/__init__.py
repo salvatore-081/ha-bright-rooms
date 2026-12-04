@@ -11,11 +11,21 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import panel, websocket_api
 from .const import (
+    BRIGHTNESS_AMBIENT,
+    CONF_BRIGHTNESS_MODE,
+    CONF_DARK_SOURCE,
+    CONF_DARK_ZONE,
     CONF_NEIGHBOR_ZONES,
+    CONF_ONLY_WHEN_DARK,
     CONF_SCHEDULE,
+    CONF_TURN_ON,
+    DARK_SENSOR,
+    DARK_ZONE,
     DOMAIN,
     SUBENTRY_ROOM,
     TITLE,
+    TURN_ON_ALWAYS,
+    TURN_ON_WHEN_DARK,
 )
 from .engine import BrightRoomsEngine
 from .store import BrightRoomsStore
@@ -30,6 +40,28 @@ type BrightRoomsConfigEntry = ConfigEntry[BrightRoomsEngine]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the WebSocket API of the panel."""
     websocket_api.async_register(hass)
+    return True
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: BrightRoomsConfigEntry
+) -> bool:
+    """1.1 → 1.2 (0.4.0): `turn_on` from `only_when_dark`; zones saved before
+    keep the brightness curve (`brightness_mode` ambient)."""
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        for sub in list(entry.subentries.values()):
+            if sub.subentry_type != SUBENTRY_ROOM:
+                continue
+            data = dict(sub.data)
+            only = data.pop(CONF_ONLY_WHEN_DARK, True)
+            if not data.get(CONF_TURN_ON):
+                data[CONF_TURN_ON] = TURN_ON_WHEN_DARK if only else TURN_ON_ALWAYS
+            if not data.get(CONF_BRIGHTNESS_MODE):
+                data[CONF_BRIGHTNESS_MODE] = BRIGHTNESS_AMBIENT
+            hass.config_entries.async_update_subentry(entry, sub, data=data)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
     return True
 
 
@@ -81,7 +113,7 @@ def area_device_key(area_id: str) -> str:
 
 
 def _remove_dangling_references(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """A deleted light zone leaves the others' neighbours and bands.
+    """A deleted light zone leaves the others' neighbours, bands and daylight.
 
     Bands whose light condition referred to it fall back to the zone's own
     light (`light_room` null).
@@ -102,7 +134,13 @@ def _remove_dangling_references(hass: HomeAssistant, entry: ConfigEntry) -> None
             else band
             for band in data.get(CONF_SCHEDULE) or []
         ]
-        changed = {}
+        changed: dict = {}
+        if (
+            data.get(CONF_DARK_SOURCE) == DARK_ZONE
+            and data.get(CONF_DARK_ZONE) not in zones
+        ):
+            changed[CONF_DARK_SOURCE] = DARK_SENSOR
+            changed[CONF_DARK_ZONE] = None
         if neighbors != list(data.get(CONF_NEIGHBOR_ZONES) or []):
             changed[CONF_NEIGHBOR_ZONES] = neighbors
         if bands != list(data.get(CONF_SCHEDULE) or []):

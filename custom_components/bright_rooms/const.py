@@ -47,7 +47,26 @@ CONF_OTHER_LIGHTS: Final = "other_lights"
 # The lights of the other zones of the same area count as other lights.
 CONF_AUTO_OTHER_LIGHTS: Final = "auto_other_lights"
 CONF_ON_DELAY: Final = "on_delay"
+# Before 0.4.0: replaced by CONF_TURN_ON (migration).
 CONF_ONLY_WHEN_DARK: Final = "only_when_dark"
+CONF_TURN_ON: Final = "turn_on"
+TURN_ON_WHEN_DARK: Final = "when_dark"
+TURN_ON_ALWAYS: Final = "always"
+TURN_ON_NEVER: Final = "never"
+TURN_ON_MODES: Final = (TURN_ON_WHEN_DARK, TURN_ON_ALWAYS, TURN_ON_NEVER)
+CONF_BRIGHTNESS_MODE: Final = "brightness_mode"
+BRIGHTNESS_KEEP: Final = "keep"
+BRIGHTNESS_AMBIENT: Final = "ambient"
+BRIGHTNESS_MODES: Final = (BRIGHTNESS_KEEP, BRIGHTNESS_AMBIENT)
+CONF_DARK_SOURCE: Final = "dark_source"
+DARK_SENSOR: Final = "sensor"
+DARK_ZONE: Final = "zone"
+DARK_SUN: Final = "sun"
+DARK_SOURCES: Final = (DARK_SENSOR, DARK_ZONE, DARK_SUN)
+CONF_DARK_ZONE: Final = "dark_zone"
+CONF_SUN_ELEVATION: Final = "sun_elevation"
+# Bright above sun_elevation + this (degrees).
+SUN_HYSTERESIS: Final = 1
 CONF_DARK_BELOW: Final = "dark_below"
 CONF_BRIGHT_ABOVE: Final = "bright_above"
 CONF_OFF_WHEN_BRIGHT: Final = "off_when_bright"
@@ -71,7 +90,10 @@ ROOM_DEFAULTS: Final[dict[str, object]] = {
     CONF_PASSAGE_CLOSE_ENDS: True,
     CONF_KEEP_MANUAL: False,
     CONF_ON_DELAY: 0,
-    CONF_ONLY_WHEN_DARK: True,
+    CONF_TURN_ON: TURN_ON_WHEN_DARK,
+    CONF_BRIGHTNESS_MODE: BRIGHTNESS_KEEP,
+    CONF_DARK_SOURCE: DARK_SENSOR,
+    CONF_SUN_ELEVATION: 3,
     CONF_DARK_BELOW: 40,
     CONF_BRIGHT_ABOVE: 80,
     CONF_OFF_WHEN_BRIGHT: True,
@@ -146,3 +168,4 @@ class Reason(StrEnum):
     NOT_DARK = "not_dark"
     LIGHTS_ALREADY_ON = "lights_already_on"
     DISABLED = "disabled"
+    BLOCKED = "blocked"  # a rule allows no automatic turn-on

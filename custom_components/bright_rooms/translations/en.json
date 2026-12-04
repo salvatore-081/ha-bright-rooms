@@ -6,7 +6,7 @@
     "step": {
       "user": {
         "title": "Bright Rooms",
-        "description": "Bright Rooms switches the lights of each light zone with its presence sensors and the daylight. After this step, add the light zones from the integration page or from the Bright Rooms panel."
+        "description": "Bright Rooms switches the lights of each light zone with its presence sensors and the ambient light. After this step, add the light zones from the integration page or from the Bright Rooms panel."
       }
     }
   },
@@ -14,17 +14,18 @@
     "step": {
       "init": {
         "title": "Settings",
-        "description": "How the ambient light is computed and how each light's contribution is learned.",
+        "description": "How the ambient light is computed and how the contribution of each light is learned. They apply to every light zone.",
         "data": {
-          "settle_seconds": "Settling time after a light changes",
+          "settle_seconds": "Settling time",
           "learn_ambient_max": "Learn only with ambient light up to",
           "learn_min_previous": "Learn only if the light was unchanged for",
           "learn_weight": "Weight of a new measurement"
         },
         "data_description": {
-          "settle_seconds": "The ambient light is held for this long after a light of a zone changes: illuminance sensors report late and some lamps ramp up. It is also the time between the two readings of a measurement.",
-          "learn_ambient_max": "Contributions are measured only with little daylight, when the jump of the sensor is clear.",
-          "learn_weight": "A new measurement moves the learned value by this share (0.2 = 20 %)."
+          "settle_seconds": "After a light of a zone changes, the ambient light is held for this long: illuminance sensors report late and some lamps take time to reach full brightness. It is also the wait between the two readings of a measurement.",
+          "learn_ambient_max": "Contributions are learned only with little daylight, when the jump of the sensor is clear. Measuring the lights also stops above this value.",
+          "learn_min_previous": "A light switched again sooner than this is not measured: the sensor may not have caught up yet.",
+          "learn_weight": "How far a new measurement moves the learned value, from 0 to 1 (0.2 = 20 %)."
         }
       }
     }
@@ -40,139 +41,315 @@
       },
       "error": {
         "name_taken": "Another light zone already has this name.",
-        "no_presence": "Choose at least one presence or passage sensor.",
+        "no_presence": "Choose at least one presence sensor or one door and window sensor.",
         "no_lights": "Choose at least one light.",
-        "bright_not_above_dark": "Must be higher than the dark threshold.",
-        "brightness_lux_order": "Must be higher than the lowest brightness value.",
+        "bright_not_above_dark": "Must be higher than \"Dark below\".",
+        "brightness_lux_order": "Must be higher than \"Minimum brightness up to\".",
         "light_in_other_room": "One of these lights already belongs to another light zone.",
-        "schedule_invalid": "A band is not valid: check its time window or light condition, its days and its overrides (at least one).",
+        "schedule_invalid": "A rule is not valid: check its conditions (time, days, light, entity) and its changes (at least one).",
         "neighbor_invalid": "Choose zones that exist, other than this one.",
-        "passage_is_presence": "A sensor cannot be both a presence and a passage sensor."
+        "passage_is_presence": "A sensor cannot be both a presence sensor and a door and window sensor.",
+        "dark_zone_invalid": "Choose another zone that takes its dark and bright from its own sensor or the sun."
       },
       "step": {
         "user": {
           "title": "Add light zone",
-          "data": {
-            "name": "Name",
-            "area": "Room (area)",
-            "presence_sensors": "Presence sensors",
-            "passage_sensors": "Passage sensors (doors and windows)",
-            "passage_wait": "Presence after an opening",
-            "passage_close_ends": "Closing ends the presence",
-            "auto_neighbors": "Other zones of the same room count as nearby presence",
-            "neighbor_zones": "Neighbouring zones",
-            "zone_sensors": "Nearby presence",
-            "lights": "Lights",
-            "illuminance_sensor": "Illuminance sensor",
-            "auto_other_lights": "The lights of the other zones of this room",
-            "other_lights": "Other lights",
-            "on_delay": "Presence before turning on",
-            "only_when_dark": "Turn on only when dark",
-            "dark_below": "Dark below",
-            "bright_above": "Bright above",
-            "off_when_bright": "Turn off when it becomes bright",
-            "on_when_dark": "Turn on when it becomes dark",
-            "bright_minutes": "Bright for at least",
-            "min_off_seconds": "Minimum time between changes",
-            "brightness_min": "Brightness in the dark",
-            "brightness_dark_lux": "Lowest brightness at or below",
-            "brightness_full_lux": "Full brightness at or above",
-            "keep_manual": "Lights turned on by hand stay on",
-            "empty_wait": "Wait with the zone empty",
-            "zone_wait": "Longest extra wait while a nearby area is occupied",
-            "dim_percent": "Dim to",
-            "dim_wait": "Dimmed for",
-            "transition": "Transition when turning off"
-          },
-          "data_description": {
-            "name": "Shown in the panel and on the zone's device, for example \"Cooktop\" or \"Table\".",
-            "area": "The room the zone belongs to: its zones share the room's Automatic switch and, by default, count as each other's nearby presence.",
-            "presence_sensors": "The zone is occupied while at least one of them is on.",
-            "passage_sensors": "An opening turns the lights on at once and counts as presence for the time below; a door left open does not keep the lights on. They do not count as nearby presence for other zones.",
-            "passage_wait": "How long an opening counts as presence. A new opening starts it again.",
-            "passage_close_ends": "For a door closed on the way out (garage, storeroom): when it closes the zone is empty and the lights go off after the wait, also those turned on by hand. Off, for a door closed after going out (terrace): the presence lasts until the time is over.",
-            "zone_sensors": "Other presence sensors that count as nearby presence. While one of them is on, turning off waits longer: people often move nearby and come back.",
-            "lights": "The lights Bright Rooms switches. A light can belong to one zone only.",
-            "illuminance_sensor": "Optional. Without it the zone always counts as dark and dimmable lights turn on at full brightness.",
-            "other_lights": "Lights of other rooms, or not managed by Bright Rooms, that the illuminance sensor sees: if one changes during a measurement, the measurement is discarded.",
-            "on_delay": "Continuous presence needed before the lights turn on.",
-            "only_when_dark": "Ambient light is measured without the zone's own lights.",
-            "bright_above": "Must be higher than the dark threshold: in between, the zone keeps its previous state.",
-            "off_when_bright": "Also with people in the zone, but only when it goes from dark to bright: a light turned on by hand when it is already bright stays on.",
-            "on_when_dark": "When it goes from bright to dark with someone in the zone and every light off, the lights turn on as if they had just come in. Only on that change: lights turned off by hand once it is dark stay off. Used only with \"Turn on only when dark\".",
-            "min_off_seconds": "For lamps that change tint when switched off and on quickly.",
-            "brightness_min": "Dimmable lights: brightness when the ambient light is at or below the next value; 100 % at the full brightness value, linear in between.",
-            "keep_manual": "A light turned on by hand in an empty zone is not turned off by the empty wait: it goes off at the next departure (presence ending or a closing) or with daylight.",
-            "empty_wait": "With the zone and its nearby presence empty, before dimming or turning off.",
-            "dim_percent": "Dimmable lights are dimmed to this share of their brightness as a warning before turning off (100 % = no warning). If someone comes back, they return to their brightness.",
-            "transition": "Dimmable lights only.",
-            "auto_neighbors": "Their presence sensors make turning off wait longer, as nearby presence.",
-            "neighbor_zones": "Zones of any room whose presence sensors also count as nearby presence (an open kitchen next to the living room).",
-            "auto_other_lights": "Only for measuring the lamps' contribution: a change of one of them during a measurement discards it."
-          },
-          "description": "A light zone is a group of lights switched by its own presence sensors. Zones are grouped into rooms by their area: the zones of the same area count as each other's nearby presence. The contribution of each light is learned by itself, or can be set in the Bright Rooms panel."
+          "description": "Bright Rooms turns the zone's lights on when someone arrives and off when nobody is left, and learns how much each light adds to the illuminance sensor. Rules (in the Bright Rooms panel) change some settings at given times or conditions.",
+          "sections": {
+            "zone": {
+              "name": "Light zone",
+              "description": "A light zone is a group of lights switched by its own presence sensors. An area can have several zones, such as the desk and the sofa of an open-plan living room. Bright Rooms switches only the lights chosen here.",
+              "data": {
+                "name": "Name",
+                "area": "Area",
+                "lights": "Lights"
+              },
+              "data_description": {
+                "name": "Shown in the panel and on the zone's device. For example \"Living room\", or \"Desk\" and \"Sofa\" when an area has several zones.",
+                "area": "The Home Assistant area of the zone. Zones in the same area share its Automatic (all zones) switch and, by default, count as nearby presence for each other.",
+                "lights": "The lights Bright Rooms switches. A light can belong to one zone only."
+              }
+            },
+            "presence": {
+              "name": "Presence",
+              "description": "The sensors that tell when someone is in the zone.",
+              "data": {
+                "presence_sensors": "Presence sensors",
+                "on_delay": "Turn-on delay"
+              },
+              "data_description": {
+                "presence_sensors": "Motion, occupancy or presence sensors. The zone is occupied while at least one is on. A zone needs at least one presence sensor or one door and window sensor.",
+                "on_delay": "How long someone must be detected without a break before the lights turn on. With 0 they turn on at once."
+              }
+            },
+            "doors": {
+              "name": "Doors and windows",
+              "description": "For places where opening a door means someone is coming in, such as a bathroom, a closet or a balcony.",
+              "data": {
+                "passage_sensors": "Door and window sensors",
+                "passage_wait": "Presence time after an opening",
+                "passage_close_ends": "Closing the door means the zone is empty"
+              },
+              "data_description": {
+                "passage_sensors": "An opening turns the lights on at once and counts as presence for the time below. A door left open does not keep the lights on. They also work without presence sensors, and never count as nearby presence for other zones.",
+                "passage_wait": "How long an opening counts as presence. A new opening restarts it.",
+                "passage_close_ends": "On for places you leave closing the door behind you, such as a closet or a pantry: the lights go off after the delay, also those turned on manually. Off when the door is closed with someone inside, such as a bathroom or a balcony: the presence then lasts the full time. If people stay inside with the door closed, add a presence sensor."
+              }
+            },
+            "nearby": {
+              "name": "Nearby presence",
+              "description": "While someone is detected nearby, the lights wait longer before turning off: people often move to the next zone and come back.",
+              "data": {
+                "auto_neighbors": "Other zones in this area count as nearby",
+                "neighbor_zones": "Nearby zones in other areas",
+                "zone_sensors": "Extra nearby sensors",
+                "zone_wait": "Longest extra wait for nearby presence"
+              },
+              "data_description": {
+                "auto_neighbors": "Their presence sensors make the lights of this zone wait longer before turning off: people often move between the zones of an area.",
+                "neighbor_zones": "Zones of other areas whose presence sensors also count as nearby presence, for example the kitchen of an open-plan kitchen and living room.",
+                "zone_sensors": "Other presence sensors that count as nearby presence, such as a hallway sensor. While one of them is on, turning off waits longer.",
+                "zone_wait": "While someone is detected nearby, the lights wait at most this much longer before turning off. After that, nearby presence no longer holds them."
+              }
+            },
+            "daylight": {
+              "name": "Turning on, dark and bright",
+              "description": "The ambient light is the illuminance sensor's reading minus what the zone's own lamps add, so a lamp is never taken for daylight.",
+              "data": {
+                "turn_on": "Turn on automatically",
+                "on_when_dark": "Also turn on when it gets dark",
+                "dark_source": "Dark and bright from",
+                "illuminance_sensor": "Illuminance sensor",
+                "dark_zone": "Light zone",
+                "sun_elevation": "Dark below sun elevation",
+                "dark_below": "Dark below",
+                "bright_above": "Bright above",
+                "off_when_bright": "Turn off when it gets bright",
+                "bright_minutes": "Turn off after bright for"
+              },
+              "data_description": {
+                "turn_on": "When dark: the lights turn on when someone arrives and it is dark. At every arrival: whatever the light. Never: you turn the lights on (switch, app, voice or another automation) and Bright Rooms only turns them off.",
+                "on_when_dark": "With someone already in the zone and every light off, the lights turn on when it gets dark. Only at that moment: lights turned off manually once it is dark stay off.",
+                "dark_source": "This zone's illuminance sensor: the ambient light is measured without the zone's lamps. Another light zone: for a zone without a sensor next to one that has it. The sun's elevation: for a zone without a sensor, such as a hallway or a balcony.",
+                "illuminance_sensor": "Place it where the zone's lamps reach it: Bright Rooms learns how much each lamp adds and subtracts it. Without it the zone always counts as dark.",
+                "dark_zone": "The zone whose ambient light and dark state this zone uses. It must take its dark and bright from its own sensor or from the sun.",
+                "sun_elevation": "Dark when the sun is lower than this, bright when it is 1° higher. 0° is the horizon; negative values are after sunset.",
+                "dark_below": "The zone becomes dark when the ambient light falls below this value.",
+                "bright_above": "The zone becomes bright when the ambient light rises above this value. It must be higher than \"Dark below\": in between the zone keeps its state, so a passing cloud does not switch the lights.",
+                "off_when_bright": "Turns the lights off when it goes from dark to bright, also with people in the zone. A light turned on manually when it is already bright stays on.",
+                "bright_minutes": "How long it must stay bright before the lights turn off."
+              }
+            },
+            "brightness": {
+              "name": "Brightness",
+              "description": "How bright dimmable lights turn on.",
+              "data": {
+                "brightness_mode": "Brightness at turn-on",
+                "brightness_min": "Minimum brightness",
+                "brightness_dark_lux": "Minimum brightness up to",
+                "brightness_full_lux": "Full brightness from"
+              },
+              "data_description": {
+                "brightness_mode": "For dimmable lights. Keep the light's own: Bright Rooms sends no brightness, so the lamp comes back at its last level or at the level another integration sets. Follow the ambient light: dimmer in the dark, full with some daylight. A rule can set a fixed brightness.",
+                "brightness_min": "Brightness of dimmable lights when the ambient light is at or below \"Minimum brightness up to\". With 100 they always turn on at full brightness.",
+                "brightness_dark_lux": "Up to this ambient light, dimmable lights turn on at the minimum brightness.",
+                "brightness_full_lux": "From this ambient light up, dimmable lights turn on at full brightness; in between the brightness rises evenly. It must be higher than \"Minimum brightness up to\"."
+              }
+            },
+            "off": {
+              "name": "Turning off",
+              "description": "When nobody is left, the lights wait, dim as a warning, then turn off.",
+              "data": {
+                "empty_wait": "Delay after the zone empties",
+                "dim_percent": "Warning: dim to",
+                "dim_wait": "Warning: dimmed for",
+                "keep_manual": "Keep manually turned-on lights on until someone leaves"
+              },
+              "data_description": {
+                "empty_wait": "How long the lights wait once nobody is detected, before the warning or turning off. The sensor's own clear time comes on top.",
+                "dim_percent": "Before turning off, dimmable lights are dimmed to this share of their brightness as a warning. If someone comes back, they return to their brightness. With 100 there is no warning.",
+                "dim_wait": "How long the lights stay dimmed before turning off. With 0 there is no warning.",
+                "keep_manual": "A light turned on manually (switch, app, voice or another automation) while the zone is empty is not turned off after the delay: it goes off when the next person leaves, or when it gets bright."
+              }
+            },
+            "advanced": {
+              "name": "Advanced",
+              "description": "Other lights the illuminance sensor sees, and settings for special bulbs.",
+              "data": {
+                "auto_other_lights": "Lights of other zones in this area reach the sensor",
+                "other_lights": "Other lights the sensor sees",
+                "min_off_seconds": "Minimum off time before turning back on",
+                "transition": "Turn-off fade"
+              },
+              "data_description": {
+                "auto_other_lights": "Only for learning the contributions: a change of one of these lights during a measurement discards it.",
+                "other_lights": "Lights of other areas, or not managed by Bright Rooms, that reach the illuminance sensor, such as a lamp in the next room through an open door. A change of one of them during a measurement discards it.",
+                "min_off_seconds": "For bulbs that misbehave when switched off and on quickly, for example by changing color. 0 for most lights.",
+                "transition": "How long dimmable lights take to fade out when they turn off."
+              }
+            }
+          }
         },
         "reconfigure": {
           "title": "Edit light zone",
-          "data": {
-            "name": "Name",
-            "area": "Room (area)",
-            "presence_sensors": "Presence sensors",
-            "passage_sensors": "Passage sensors (doors and windows)",
-            "passage_wait": "Presence after an opening",
-            "passage_close_ends": "Closing ends the presence",
-            "auto_neighbors": "Other zones of the same room count as nearby presence",
-            "neighbor_zones": "Neighbouring zones",
-            "zone_sensors": "Nearby presence",
-            "lights": "Lights",
-            "illuminance_sensor": "Illuminance sensor",
-            "auto_other_lights": "The lights of the other zones of this room",
-            "other_lights": "Other lights",
-            "on_delay": "Presence before turning on",
-            "only_when_dark": "Turn on only when dark",
-            "dark_below": "Dark below",
-            "bright_above": "Bright above",
-            "off_when_bright": "Turn off when it becomes bright",
-            "on_when_dark": "Turn on when it becomes dark",
-            "bright_minutes": "Bright for at least",
-            "min_off_seconds": "Minimum time between changes",
-            "brightness_min": "Brightness in the dark",
-            "brightness_dark_lux": "Lowest brightness at or below",
-            "brightness_full_lux": "Full brightness at or above",
-            "keep_manual": "Lights turned on by hand stay on",
-            "empty_wait": "Wait with the zone empty",
-            "zone_wait": "Longest extra wait while a nearby area is occupied",
-            "dim_percent": "Dim to",
-            "dim_wait": "Dimmed for",
-            "transition": "Transition when turning off"
-          },
-          "data_description": {
-            "name": "Shown in the panel and on the zone's device, for example \"Cooktop\" or \"Table\".",
-            "area": "The room the zone belongs to: its zones share the room's Automatic switch and, by default, count as each other's nearby presence.",
-            "presence_sensors": "The zone is occupied while at least one of them is on.",
-            "passage_sensors": "An opening turns the lights on at once and counts as presence for the time below; a door left open does not keep the lights on. They do not count as nearby presence for other zones.",
-            "passage_wait": "How long an opening counts as presence. A new opening starts it again.",
-            "passage_close_ends": "For a door closed on the way out (garage, storeroom): when it closes the zone is empty and the lights go off after the wait, also those turned on by hand. Off, for a door closed after going out (terrace): the presence lasts until the time is over.",
-            "zone_sensors": "Other presence sensors that count as nearby presence. While one of them is on, turning off waits longer: people often move nearby and come back.",
-            "lights": "The lights Bright Rooms switches. A light can belong to one zone only.",
-            "illuminance_sensor": "Optional. Without it the zone always counts as dark and dimmable lights turn on at full brightness.",
-            "other_lights": "Lights of other rooms, or not managed by Bright Rooms, that the illuminance sensor sees: if one changes during a measurement, the measurement is discarded.",
-            "on_delay": "Continuous presence needed before the lights turn on.",
-            "only_when_dark": "Ambient light is measured without the zone's own lights.",
-            "bright_above": "Must be higher than the dark threshold: in between, the zone keeps its previous state.",
-            "off_when_bright": "Also with people in the zone, but only when it goes from dark to bright: a light turned on by hand when it is already bright stays on.",
-            "on_when_dark": "When it goes from bright to dark with someone in the zone and every light off, the lights turn on as if they had just come in. Only on that change: lights turned off by hand once it is dark stay off. Used only with \"Turn on only when dark\".",
-            "min_off_seconds": "For lamps that change tint when switched off and on quickly.",
-            "brightness_min": "Dimmable lights: brightness when the ambient light is at or below the next value; 100 % at the full brightness value, linear in between.",
-            "keep_manual": "A light turned on by hand in an empty zone is not turned off by the empty wait: it goes off at the next departure (presence ending or a closing) or with daylight.",
-            "empty_wait": "With the zone and its nearby presence empty, before dimming or turning off.",
-            "dim_percent": "Dimmable lights are dimmed to this share of their brightness as a warning before turning off (100 % = no warning). If someone comes back, they return to their brightness.",
-            "transition": "Dimmable lights only.",
-            "auto_neighbors": "Their presence sensors make turning off wait longer, as nearby presence.",
-            "neighbor_zones": "Zones of any room whose presence sensors also count as nearby presence (an open kitchen next to the living room).",
-            "auto_other_lights": "Only for measuring the lamps' contribution: a change of one of them during a measurement discards it."
+          "description": "Rules are edited in the Bright Rooms panel and are kept when you save here.",
+          "sections": {
+            "zone": {
+              "name": "Light zone",
+              "description": "A light zone is a group of lights switched by its own presence sensors. An area can have several zones, such as the desk and the sofa of an open-plan living room. Bright Rooms switches only the lights chosen here.",
+              "data": {
+                "name": "Name",
+                "area": "Area",
+                "lights": "Lights"
+              },
+              "data_description": {
+                "name": "Shown in the panel and on the zone's device. For example \"Living room\", or \"Desk\" and \"Sofa\" when an area has several zones.",
+                "area": "The Home Assistant area of the zone. Zones in the same area share its Automatic (all zones) switch and, by default, count as nearby presence for each other.",
+                "lights": "The lights Bright Rooms switches. A light can belong to one zone only."
+              }
+            },
+            "presence": {
+              "name": "Presence",
+              "description": "The sensors that tell when someone is in the zone.",
+              "data": {
+                "presence_sensors": "Presence sensors",
+                "on_delay": "Turn-on delay"
+              },
+              "data_description": {
+                "presence_sensors": "Motion, occupancy or presence sensors. The zone is occupied while at least one is on. A zone needs at least one presence sensor or one door and window sensor.",
+                "on_delay": "How long someone must be detected without a break before the lights turn on. With 0 they turn on at once."
+              }
+            },
+            "doors": {
+              "name": "Doors and windows",
+              "description": "For places where opening a door means someone is coming in, such as a bathroom, a closet or a balcony.",
+              "data": {
+                "passage_sensors": "Door and window sensors",
+                "passage_wait": "Presence time after an opening",
+                "passage_close_ends": "Closing the door means the zone is empty"
+              },
+              "data_description": {
+                "passage_sensors": "An opening turns the lights on at once and counts as presence for the time below. A door left open does not keep the lights on. They also work without presence sensors, and never count as nearby presence for other zones.",
+                "passage_wait": "How long an opening counts as presence. A new opening restarts it.",
+                "passage_close_ends": "On for places you leave closing the door behind you, such as a closet or a pantry: the lights go off after the delay, also those turned on manually. Off when the door is closed with someone inside, such as a bathroom or a balcony: the presence then lasts the full time. If people stay inside with the door closed, add a presence sensor."
+              }
+            },
+            "nearby": {
+              "name": "Nearby presence",
+              "description": "While someone is detected nearby, the lights wait longer before turning off: people often move to the next zone and come back.",
+              "data": {
+                "auto_neighbors": "Other zones in this area count as nearby",
+                "neighbor_zones": "Nearby zones in other areas",
+                "zone_sensors": "Extra nearby sensors",
+                "zone_wait": "Longest extra wait for nearby presence"
+              },
+              "data_description": {
+                "auto_neighbors": "Their presence sensors make the lights of this zone wait longer before turning off: people often move between the zones of an area.",
+                "neighbor_zones": "Zones of other areas whose presence sensors also count as nearby presence, for example the kitchen of an open-plan kitchen and living room.",
+                "zone_sensors": "Other presence sensors that count as nearby presence, such as a hallway sensor. While one of them is on, turning off waits longer.",
+                "zone_wait": "While someone is detected nearby, the lights wait at most this much longer before turning off. After that, nearby presence no longer holds them."
+              }
+            },
+            "daylight": {
+              "name": "Turning on, dark and bright",
+              "description": "The ambient light is the illuminance sensor's reading minus what the zone's own lamps add, so a lamp is never taken for daylight.",
+              "data": {
+                "turn_on": "Turn on automatically",
+                "on_when_dark": "Also turn on when it gets dark",
+                "dark_source": "Dark and bright from",
+                "illuminance_sensor": "Illuminance sensor",
+                "dark_zone": "Light zone",
+                "sun_elevation": "Dark below sun elevation",
+                "dark_below": "Dark below",
+                "bright_above": "Bright above",
+                "off_when_bright": "Turn off when it gets bright",
+                "bright_minutes": "Turn off after bright for"
+              },
+              "data_description": {
+                "turn_on": "When dark: the lights turn on when someone arrives and it is dark. At every arrival: whatever the light. Never: you turn the lights on (switch, app, voice or another automation) and Bright Rooms only turns them off.",
+                "on_when_dark": "With someone already in the zone and every light off, the lights turn on when it gets dark. Only at that moment: lights turned off manually once it is dark stay off.",
+                "dark_source": "This zone's illuminance sensor: the ambient light is measured without the zone's lamps. Another light zone: for a zone without a sensor next to one that has it. The sun's elevation: for a zone without a sensor, such as a hallway or a balcony.",
+                "illuminance_sensor": "Place it where the zone's lamps reach it: Bright Rooms learns how much each lamp adds and subtracts it. Without it the zone always counts as dark.",
+                "dark_zone": "The zone whose ambient light and dark state this zone uses. It must take its dark and bright from its own sensor or from the sun.",
+                "sun_elevation": "Dark when the sun is lower than this, bright when it is 1° higher. 0° is the horizon; negative values are after sunset.",
+                "dark_below": "The zone becomes dark when the ambient light falls below this value.",
+                "bright_above": "The zone becomes bright when the ambient light rises above this value. It must be higher than \"Dark below\": in between the zone keeps its state, so a passing cloud does not switch the lights.",
+                "off_when_bright": "Turns the lights off when it goes from dark to bright, also with people in the zone. A light turned on manually when it is already bright stays on.",
+                "bright_minutes": "How long it must stay bright before the lights turn off."
+              }
+            },
+            "brightness": {
+              "name": "Brightness",
+              "description": "How bright dimmable lights turn on.",
+              "data": {
+                "brightness_mode": "Brightness at turn-on",
+                "brightness_min": "Minimum brightness",
+                "brightness_dark_lux": "Minimum brightness up to",
+                "brightness_full_lux": "Full brightness from"
+              },
+              "data_description": {
+                "brightness_mode": "For dimmable lights. Keep the light's own: Bright Rooms sends no brightness, so the lamp comes back at its last level or at the level another integration sets. Follow the ambient light: dimmer in the dark, full with some daylight. A rule can set a fixed brightness.",
+                "brightness_min": "Brightness of dimmable lights when the ambient light is at or below \"Minimum brightness up to\". With 100 they always turn on at full brightness.",
+                "brightness_dark_lux": "Up to this ambient light, dimmable lights turn on at the minimum brightness.",
+                "brightness_full_lux": "From this ambient light up, dimmable lights turn on at full brightness; in between the brightness rises evenly. It must be higher than \"Minimum brightness up to\"."
+              }
+            },
+            "off": {
+              "name": "Turning off",
+              "description": "When nobody is left, the lights wait, dim as a warning, then turn off.",
+              "data": {
+                "empty_wait": "Delay after the zone empties",
+                "dim_percent": "Warning: dim to",
+                "dim_wait": "Warning: dimmed for",
+                "keep_manual": "Keep manually turned-on lights on until someone leaves"
+              },
+              "data_description": {
+                "empty_wait": "How long the lights wait once nobody is detected, before the warning or turning off. The sensor's own clear time comes on top.",
+                "dim_percent": "Before turning off, dimmable lights are dimmed to this share of their brightness as a warning. If someone comes back, they return to their brightness. With 100 there is no warning.",
+                "dim_wait": "How long the lights stay dimmed before turning off. With 0 there is no warning.",
+                "keep_manual": "A light turned on manually (switch, app, voice or another automation) while the zone is empty is not turned off after the delay: it goes off when the next person leaves, or when it gets bright."
+              }
+            },
+            "advanced": {
+              "name": "Advanced",
+              "description": "Other lights the illuminance sensor sees, and settings for special bulbs.",
+              "data": {
+                "auto_other_lights": "Lights of other zones in this area reach the sensor",
+                "other_lights": "Other lights the sensor sees",
+                "min_off_seconds": "Minimum off time before turning back on",
+                "transition": "Turn-off fade"
+              },
+              "data_description": {
+                "auto_other_lights": "Only for learning the contributions: a change of one of these lights during a measurement discards it.",
+                "other_lights": "Lights of other areas, or not managed by Bright Rooms, that reach the illuminance sensor, such as a lamp in the next room through an open door. A change of one of them during a measurement discards it.",
+                "min_off_seconds": "For bulbs that misbehave when switched off and on quickly, for example by changing color. 0 for most lights.",
+                "transition": "How long dimmable lights take to fade out when they turn off."
+              }
+            }
           }
         }
+      }
+    }
+  },
+  "selector": {
+    "turn_on": {
+      "options": {
+        "when_dark": "When dark",
+        "always": "At every arrival",
+        "never": "Never (turn off only)"
+      }
+    },
+    "brightness_mode": {
+      "options": {
+        "keep": "Keep the light's own",
+        "ambient": "Follow the ambient light"
+      }
+    },
+    "dark_source": {
+      "options": {
+        "sensor": "This zone's illuminance sensor",
+        "zone": "Another light zone",
+        "sun": "The sun's elevation"
       }
     }
   },
@@ -197,9 +374,9 @@
       "status": {
         "name": "Status",
         "state": {
-          "disabled": "Disabled",
-          "off": "Off",
-          "on": "On",
+          "disabled": "Automatic off",
+          "off": "Lights off",
+          "on": "Lights on",
           "waiting": "Waiting to turn off",
           "dimmed": "Dimmed, about to turn off"
         },
@@ -218,18 +395,19 @@
           "reason": {
             "name": "Reason",
             "state": {
-              "presence_dark": "Presence in the dark",
-              "presence_always": "Presence",
-              "became_dark": "It became dark",
+              "presence_dark": "Arrival in the dark",
+              "presence_always": "Arrival",
+              "became_dark": "It got dark",
               "light_back": "Light available again",
-              "bright": "Bright enough",
+              "bright": "It got bright",
               "empty": "Zone empty",
-              "zone_timeout": "Zone empty, nearby presence still there",
+              "zone_timeout": "Empty; stopped waiting for nearby presence",
               "presence_back": "Someone came back",
-              "changed_by_someone_else": "Lights changed by someone else",
+              "changed_by_someone_else": "Changed manually",
               "not_dark": "Not dark",
               "lights_already_on": "Lights already on",
-              "disabled": "Disabled"
+              "disabled": "Automatic off",
+              "blocked": "A rule blocks the turn-on"
             }
           },
           "at": {
@@ -239,7 +417,7 @@
             "name": "Detail"
           },
           "active_band": {
-            "name": "Band"
+            "name": "Rule"
           },
           "deadline": {
             "name": "Next step"
@@ -263,7 +441,7 @@
         "name": "Automatic"
       },
       "area_automatic": {
-        "name": "Automatic"
+        "name": "Automatic (all zones)"
       }
     }
   }

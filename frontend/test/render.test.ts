@@ -32,15 +32,15 @@ describe("room tile", () => {
     const root = await mount(el);
     const all = text(root);
     expect(all).toContain("Cucina");
-    expect(all).toContain("Nobody here, waiting");
+    expect(all).toContain("Waiting to turn off");
     expect(all).toContain("Empty, someone nearby");
     expect(all).toContain("Ambient light 35 lx Dark");
     expect(all).toContain("held");
     expect(all).toContain("Sensor reading 95 lx");
     expect(all).toContain("Tavolo On · 50 %");
     expect(all).toContain("Cappa Off");
-    expect(all).toContain("Turned on: someone came in and it was dark · 5 minutes ago");
-    expect(all).toContain("Band: Sera · wait 1 min 30 s");
+    expect(all).toContain("Turned on: someone arrived and it was dark · 5 minutes ago");
+    expect(all).toContain("Rule: Sera · delay 1 min 30 s");
     expect(root.querySelector(".head")!.classList).toContain("tone-active");
 
     const bar = root.querySelector("br-lux-bar")!;
@@ -91,12 +91,12 @@ describe("room tile", () => {
     Object.assign(el, { room: r, ctx, link: false });
     const root = await mount(el);
     const all = text(root);
-    expect(all).toContain("no light sensor");
+    expect(all).toContain("no illuminance sensor");
     expect(all).toContain("Nothing done yet");
     expect(root.querySelector("br-lux-bar")).toBeNull();
     expect(root.querySelector("br-countdown")).toBeNull();
     expect(root.querySelector(".open")!.getAttribute("role")).toBeNull();
-    expect(all).toContain("Waits 30 s when empty");
+    expect(all).toContain("Waits 30 s after the zone empties");
   });
 });
 
@@ -205,7 +205,7 @@ describe("card", () => {
     } as unknown as HomeAssistant["connection"];
     el.hass = h;
     const root = await mount(el);
-    await vi.waitFor(() => expect(text(root)).toContain("Bright Rooms non è attivo"));
+    await vi.waitFor(() => expect(text(root)).toContain("Bright Rooms non è in funzione"));
   });
 
   it("filters rooms and words the lights", () => {

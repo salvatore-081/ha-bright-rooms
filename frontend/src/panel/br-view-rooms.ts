@@ -5,7 +5,7 @@ import { LitElement, css, html } from "lit";
 import { property } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import "../components/br-switch";
-import { deleteRoom, errorMessage } from "../api";
+import { deleteRoom, errorText } from "../api";
 import { confirmDialog } from "../components/br-confirm";
 import { type FormatContext, statusIcon, statusLabel, statusTone } from "../format";
 import { navigate, notify, panelPath } from "../nav";
@@ -34,7 +34,7 @@ export const confirmDelete = async (
     notify(host, t("toast.room_deleted", { room: room.name }));
     return true;
   } catch (err) {
-    notify(host, errorMessage(err));
+    notify(host, errorText(err, t));
     return false;
   }
 };
@@ -169,7 +169,13 @@ export class BrViewRooms extends LitElement {
   private _row(room: RoomSnapshot) {
     const { t } = this.ctx;
     const c = room.config;
-    const sensor = c.illuminance_sensor ? t("rooms.light_sensor") : t("rooms.no_light_sensor");
+    const source = c.dark_source || "sensor";
+    const sensor =
+      source !== "sensor"
+        ? t(`rooms.source_${source}`)
+        : c.illuminance_sensor
+          ? t("rooms.light_sensor")
+          : t("rooms.no_light_sensor");
     return html`<li class=${room.enabled ? "" : "off"}>
       <div class="info" @click=${() => this._edit(room)}>
         <div class="name">

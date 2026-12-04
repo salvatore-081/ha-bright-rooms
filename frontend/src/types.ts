@@ -20,7 +20,8 @@ export type ActionReason =
   | "changed_by_someone_else"
   | "not_dark"
   | "lights_already_on"
-  | "disabled";
+  | "disabled"
+  | "blocked";
 
 export interface LastAction {
   action: ActionKind;
@@ -34,8 +35,9 @@ export interface LastAction {
 export type BandLight = "bright" | "dark";
 
 /**
- * A band of a room: overrides of the room's settings while its conditions
- * hold (a time window, the days, the measured light). The first active one wins.
+ * A rule of a zone (a "band" in the code and the contract): overrides of the
+ * zone's settings while its conditions hold (a time window, the days, the
+ * measured light, an entity's state). The first active one wins.
  */
 export interface Band {
   /** Missing on a band not saved yet (the integration generates it). */
@@ -50,13 +52,24 @@ export interface Band {
   light: BandLight | null;
   /** The room whose light counts; null: this room. */
   light_room: string | null;
+  /** Holds while `entity` is in `entity_state` (both or neither). */
+  entity?: string | null;
+  entity_state?: string | null;
   /** Overrides; null: the room's own value. At least one is set. */
   on_delay: number | null;
   empty_wait: number | null;
   zone_wait: number | null;
   /** Nearby presence sensors in this band; [] no zone; null the room's own. */
   zone_sensors: string[] | null;
+  /** Brightness (1–100 %) of dimmable lights turned on automatically. */
+  brightness?: number | null;
+  /** True: no automatic turn-on while the rule holds; null: no override. */
+  block_on?: boolean | null;
 }
+
+export type TurnOn = "when_dark" | "always" | "never";
+export type BrightnessMode = "keep" | "ambient";
+export type DarkSource = "sensor" | "zone" | "sun";
 
 /** The settings of a room (subentry data), as in DESIGN.md § Room settings. */
 export interface RoomConfig {
@@ -76,7 +89,16 @@ export interface RoomConfig {
   illuminance_sensor?: string | null;
   other_lights?: string[];
   on_delay?: number;
-  only_when_dark?: boolean;
+  /** Automatic turn-on (default when_dark). */
+  turn_on?: TurnOn;
+  /** Brightness of dimmable lights at turn-on (default keep). */
+  brightness_mode?: BrightnessMode;
+  /** Where dark and bright come from (default sensor). */
+  dark_source?: DarkSource;
+  /** With dark_source "zone": the zone whose dark state this zone uses. */
+  dark_zone?: string | null;
+  /** With dark_source "sun": dark below this elevation (°). */
+  sun_elevation?: number;
   dark_below: number;
   bright_above: number;
   off_when_bright?: boolean;
@@ -114,6 +136,21 @@ export interface LightSnapshot {
   contribution: number | null;
   samples: number;
   updated: string | null;
+  /** Why its last measurement was discarded (ambient.py Rejection), if it was. */
+  last_rejection?: string | null;
+}
+
+export type MeasureResult = "done" | "too_bright" | "stopped" | "no_reading";
+
+/** The measurement of a zone's lights (bright_rooms/room/measure). */
+export interface MeasureState {
+  running: boolean;
+  /** The light being measured. */
+  light: string | null;
+  /** The result of the last measurement, kept in memory. */
+  result: MeasureResult | string | null;
+  /** ISO time of that result. */
+  at: string | null;
 }
 
 export interface RoomSnapshot {
@@ -150,7 +187,15 @@ export interface RoomSnapshot {
     empty_wait: number;
     zone_wait: number;
     zone_sensors: string[];
+    /** Brightness set by the active rule. */
+    brightness?: number | null;
+    /** The active rule blocks the automatic turn-on. */
+    block_on?: boolean;
   };
+  /** Measuring the lights (0.4.0). */
+  measure?: MeasureState;
+  /** Room lights that are on with an unknown contribution: they hold the ambient light. */
+  blocked_by?: string[];
   lights: LightSnapshot[];
   /** Settings of the presence sensors' devices (number, select, switch, button). */
   sensor_entities: string[];

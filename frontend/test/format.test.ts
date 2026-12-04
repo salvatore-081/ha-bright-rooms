@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { errorText } from "../src/api";
 import {
   ambientText,
+  blockedText,
   brightnessPct,
   countdownText,
   darkText,
@@ -12,7 +14,10 @@ import {
   lastActionText,
   lightText,
   luxScale,
+  measureBlocker,
+  measureText,
   occupancyText,
+  rejectionText,
   statusIcon,
   statusLabel,
   statusTone,
@@ -50,13 +55,17 @@ describe("countdowns", () => {
     expect(deadlineTemplate(onOff, en)).toBe("Turns off in {time}");
     expect(deadlineTemplate(room({ status: "dimmed" }), en)).toBe("Turns off in {time}");
     expect(deadlineTemplate(room({ status: "on" }), it_)).toBe(
-      "Spente per la luce del giorno tra {time}",
+      "Si spengono per la luce tra {time}",
     );
     const opening = room({ status: "on" });
     expect(deadlineTemplate({ ...opening, passage_until: opening.deadline }, it_)).toBe(
-      "Fine della presenza dall'apertura tra {time}",
+      "La presenza dopo l'apertura finisce tra {time}",
     );
     expect(deadlineTemplate(room({ deadline: null }), en)).toBeNull();
+    // No time dimmed: no warning, straight off.
+    expect(deadlineTemplate(room({ config: { ...room().config, dim_wait: 0 } }), en)).toBe(
+      "Turns off in {time}",
+    );
   });
 });
 
@@ -99,10 +108,61 @@ describe("light", () => {
     expect(ambientText(room(), ctx)).toBe("35 lx");
     expect(ambientText(room({ ambient: null }), ctx)).toBe("no reading");
     const noSensor = room({ config: { ...room().config, illuminance_sensor: null } });
-    expect(ambientText(noSensor, ctx)).toBe("no light sensor");
+    expect(ambientText(noSensor, ctx)).toBe("no illuminance sensor");
     expect(darkText(room(), en)).toBe("Dark");
-    expect(darkText(room({ dark: false }), it_)).toBe("Luminoso");
-    expect(darkText(room({ dark: null }), en)).toBe("No reading");
+    expect(darkText(room({ dark: false }), it_)).toBe("Chiaro");
+    expect(darkText(room({ dark: null }), en)).toBe("Not known");
+  });
+
+  it("explains the ambient light of the other sources of dark and bright", () => {
+    const cfg = room().config;
+    expect(ambientText(room({ config: { ...cfg, dark_source: "sun" }, ambient: null }), ctx)).toBe(
+      "from the sun",
+    );
+    // From another zone: its ambient light, even without a sensor of its own.
+    const fromZone = room({ config: { ...cfg, dark_source: "zone", illuminance_sensor: null } });
+    expect(ambientText(fromZone, ctx)).toBe("35 lx");
+    expect(measureBlocker(fromZone)).toBe("not_sensor");
+    expect(measureBlocker(room({ config: { ...cfg, illuminance_sensor: null } }))).toBe(
+      "no_sensor",
+    );
+    expect(measureBlocker(room())).toBeNull();
+  });
+
+  it("explains what holds the learning and the measurement", () => {
+    expect(blockedText(room(), en)).toBe("");
+    expect(blockedText(room({ blocked_by: ["light.tavolo"] }), en)).toBe(
+      "Ambient light on hold: Tavolo has no contribution yet. Measure it or set it by hand.",
+    );
+    expect(blockedText(room({ blocked_by: ["light.tavolo", "light.x"] }), it_)).toContain(
+      "Tavolo, light.x non hanno ancora un contributo",
+    );
+    expect(rejectionText(light(), en)).toBe("");
+    expect(rejectionText(light({ last_rejection: "too_bright" }), en)).toBe(
+      "Last measurement discarded: too much ambient light.",
+    );
+    expect(rejectionText(light({ last_rejection: "new_reason" }), en)).toBe(
+      "Last measurement discarded: new_reason.",
+    );
+    const at = "2026-01-12T19:30:00+01:00";
+    const m = (measure: object) =>
+      room({ measure: { running: false, light: null, result: null, at: null, ...measure } });
+    expect(measureText(room(), ctx)).toBe("");
+    expect(measureText(m({ running: true, light: "light.tavolo" }), ctx)).toBe("Measuring Tavolo…");
+    expect(measureText(m({ running: true }), ctx)).toBe("Measuring…");
+    expect(measureText(m({ result: "done", at }), ctx)).toMatch(/^Measured today .*19:30/);
+    expect(measureText(m({ result: "too_bright", at }), ctxIt)).toContain("troppa luce ambiente");
+  });
+
+  it("translates WebSocket errors by code, with the message as a detail", () => {
+    expect(errorText({ code: "unauthorized", message: "Unauthorized" }, en)).toBe(
+      "Only administrators can do this. (Unauthorized)",
+    );
+    expect(errorText({ code: "busy", message: "busy" }, it_)).toBe(
+      "In questa zona è già in corso una misura.",
+    );
+    expect(errorText({ code: "weird", message: "Something odd" }, en)).toBe("Something odd");
+    expect(errorText("boom", en)).toBe("boom");
   });
 
   it("places the ambient light and the thresholds on the bar", () => {
@@ -129,11 +189,11 @@ describe("status and reasons", () => {
 
   it("explains the last action in words", () => {
     expect(lastActionText(room().last_action!, en)).toBe(
-      "Turned on: someone came in and it was dark",
+      "Turned on: someone arrived and it was dark",
     );
     expect(
       lastActionText({ action: "skipped_on", reason: "not_dark", at: NOW.toISOString() }, it_),
-    ).toBe("Non accese: c'era abbastanza luce del giorno");
+    ).toBe("Non accese: non era buio");
     expect(
       lastActionText(
         { action: "turned_off", reason: "new_reason" as never, at: NOW.toISOString() },
@@ -150,10 +210,10 @@ describe("status and reasons", () => {
         },
         it_,
       ),
-    ).toBe("Comando non riuscito: è entrato qualcuno ed era buio (Device communication error)");
+    ).toBe("Comando non riuscito: è arrivato qualcuno ed era buio (Device communication error)");
     expect(
       lastActionText({ action: "turned_on", reason: "light_back", at: NOW.toISOString() }, en),
-    ).toBe("Turned on: the light became available again");
+    ).toBe("Turned on: a light became available again");
   });
 
   it("describes presence in the room and nearby", () => {

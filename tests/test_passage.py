@@ -9,11 +9,11 @@ from custom_components.bright_rooms.const import (
     CONF_DIM_WAIT,
     CONF_EMPTY_WAIT,
     CONF_KEEP_MANUAL,
-    CONF_ONLY_WHEN_DARK,
     CONF_PASSAGE_CLOSE_ENDS,
     CONF_PASSAGE_SENSORS,
     CONF_PASSAGE_WAIT,
     CONF_PRESENCE_SENSORS,
+    CONF_TURN_ON,
 )
 
 from .helpers import CEILING, PRESENCE, STRIP, advance, kitchen, make, set_light, settle
@@ -160,7 +160,7 @@ async def test_presence_sensor_keeps_the_light_after_the_window(
 async def test_only_when_dark(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    entry, _ = await _make(hass, freezer, lux="500", **{CONF_ONLY_WHEN_DARK: True})
+    entry, _ = await _make(hass, freezer, lux="500", **{CONF_TURN_ON: "when_dark"})
     await _door(hass, True)
     await settle(hass)
     assert not _on(hass)

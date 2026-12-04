@@ -83,6 +83,20 @@ def next_dark(
     return ambient < (dark_below + bright_above) / 2
 
 
+def next_sun_dark(
+    previous: bool | None, elevation: float | None, below: float, hysteresis: float
+) -> bool | None:
+    """Darkness from the sun's elevation: dark below `below`, bright above
+    `below` + `hysteresis`, unchanged in between (first value: below or not)."""
+    if elevation is None:
+        return None
+    if elevation < below:
+        return True
+    if elevation > below + hysteresis:
+        return False
+    return previous if previous is not None else False
+
+
 def brightness_pct(
     ambient: int | None, minimum: float, dark_lux: float, full_lux: float
 ) -> int:

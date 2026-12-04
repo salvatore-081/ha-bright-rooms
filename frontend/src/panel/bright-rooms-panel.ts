@@ -8,7 +8,7 @@ import "./br-view-overview";
 import "./br-view-rooms";
 import "./br-room-editor";
 import "./br-view-settings";
-import { errorMessage, setAreaEnabled, setRoomEnabled, subscribeSnapshot } from "../api";
+import { errorText, setAreaEnabled, setRoomEnabled, subscribeSnapshot } from "../api";
 import { type FormatContext, formatContext } from "../format";
 import { loadHaForm } from "../load-ha-elements";
 import { type Localize, localizer } from "../localize";
@@ -176,7 +176,7 @@ export class BrightRoomsPanel extends LitElement {
       this._error = undefined;
       this._now = new Date();
     });
-    this._unsub.catch((err) => (this._error = errorMessage(err)));
+    this._unsub.catch((err) => (this._error = errorText(err, this._t)));
   }
 
   private get _segments(): string[] {
@@ -269,7 +269,7 @@ export class BrightRoomsPanel extends LitElement {
     try {
       await setRoomEnabled(this.hass, ev.detail.room, ev.detail.enabled);
     } catch (err) {
-      notify(this, errorMessage(err));
+      notify(this, errorText(err, this._t));
       this._now = new Date(); // redraw the switch with the real state
     }
   }
@@ -278,7 +278,7 @@ export class BrightRoomsPanel extends LitElement {
     try {
       await setAreaEnabled(this.hass, ev.detail.area, ev.detail.enabled);
     } catch (err) {
-      notify(this, errorMessage(err));
+      notify(this, errorText(err, this._t));
       this._now = new Date(); // redraw the switch with the real state
     }
   }

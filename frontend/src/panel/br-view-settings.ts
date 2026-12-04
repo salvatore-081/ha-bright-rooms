@@ -3,9 +3,10 @@
 import { element } from "../define";
 import { LitElement, type PropertyValues, css, html, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
-import { errorMessage, fetchSchema, saveSettings } from "../api";
+import { errorText, fetchSchema, saveSettings } from "../api";
 import type { FormatContext } from "../format";
 import { cleanData, formCallbacks, nestErrors, splitErrors } from "../form";
+import { type HelpTexts, fetchHelp } from "../help";
 import { notify } from "../nav";
 import { shared, tokens } from "../styles";
 import type { FormField, HomeAssistant } from "../types";
@@ -16,6 +17,8 @@ export class BrViewSettings extends LitElement {
   @property({ attribute: false }) ctx!: FormatContext;
   @property({ type: Boolean }) formReady = false;
 
+  /** Help of the settings, from the integration's translations. */
+  @state() private _help: HelpTexts = {};
   @state() private _schema?: FormField[];
   @state() private _data: Record<string, unknown> = {};
   @state() private _saved: Record<string, unknown> = {};
@@ -78,6 +81,7 @@ export class BrViewSettings extends LitElement {
   }
 
   private async _load() {
+    fetchHelp(this.hass, this.hass.language || "en").then((help) => (this._help = help));
     try {
       const form = await fetchSchema(this.hass);
       this._schema = form.settings_schema;
@@ -85,7 +89,7 @@ export class BrViewSettings extends LitElement {
       this._saved = { ...form.settings };
       this._loadError = undefined;
     } catch (err) {
-      this._loadError = errorMessage(err);
+      this._loadError = errorText(err, this.ctx.t);
     }
   }
 
@@ -100,7 +104,7 @@ export class BrViewSettings extends LitElement {
       return html`<div class="card card-content muted">
         ${this.formReady || !this._schema ? t("panel.loading") : t("editor.form_unavailable")}
       </div>`;
-    const cb = formCallbacks(t);
+    const cb = formCallbacks(t, this._help);
     const { base, fields } = splitErrors(this._errors);
     return html`
       ${base ? html`<div class="error-box">${cb.computeError(base)}</div>` : nothing}
@@ -158,7 +162,7 @@ export class BrViewSettings extends LitElement {
       this._data = { ...data };
       notify(this, t("toast.settings_saved"));
     } catch (err) {
-      this._errors = { base: errorMessage(err) };
+      this._errors = { base: errorText(err, this.ctx.t) };
     } finally {
       this._saving = false;
     }

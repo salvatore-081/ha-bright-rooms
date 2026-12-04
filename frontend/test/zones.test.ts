@@ -114,11 +114,12 @@ describe("rooms and zones", () => {
     const groups = zoneFormGroups([{ name: "presence_sensors" }, { name: "zone_sensors" }]);
     expect(groups.map((g) => [g.key, g.schema.map((f) => f.name)])).toEqual([
       ["presence", ["presence_sensors"]],
-      ["neighbors", ["zone_sensors"]],
+      ["nearby", ["zone_sensors"]],
+      ["advanced", []],
     ]);
     expect(
       zoneFormGroups([{ name: "presence_sensors" }, { name: "lights" }]).map((g) => g.key),
-    ).toEqual(["presence", "neighbors", "lights"]);
+    ).toEqual(["zone", "presence", "nearby", "advanced"]);
   });
 
   it("keeps the other zones' lights switch out of ha-form", () => {
@@ -128,8 +129,9 @@ describe("rooms and zones", () => {
       { name: "other_lights" },
     ]);
     expect(groups.map((g) => [g.key, g.schema.map((f) => f.name)])).toEqual([
-      ["daylight", ["illuminance_sensor", "other_lights"]],
-      ["neighbors", []],
+      ["nearby", []],
+      ["daylight", ["illuminance_sensor"]],
+      ["advanced", ["other_lights"]],
     ]);
   });
 });
@@ -205,6 +207,10 @@ describe("zone editor: nearby presence", () => {
       formReady: true,
     });
     const root = await mount(el);
+    // The nearby group starts closed: open it.
+    await vi.waitFor(() => expect(root.querySelector(".section.nearby .fold")).not.toBeNull());
+    expect(root.querySelector(".neighbors-custom")).toBeNull();
+    (root.querySelector(".section.nearby .fold") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(root.querySelector(".neighbors-custom")).not.toBeNull());
     return { el, root };
   };
@@ -212,8 +218,8 @@ describe("zone editor: nearby presence", () => {
   it("lists the other zones of the room, the zones of other rooms and the sensors in use", async () => {
     const { root } = await editor({ area: "cucina", auto_neighbors: true, neighbor_zones: [] });
     const box = root.querySelector(".neighbors-custom")!;
-    expect(root.querySelector(".section.neighbors h2")!.textContent).toContain("Presenze vicine");
-    expect(text(box)).toContain("Le altre zone di questa stanza");
+    expect(root.querySelector(".section.nearby h2")!.textContent).toContain("Presenza vicina");
+    expect(text(box)).toContain("Le altre zone di quest'area contano come vicine");
     expect(box.querySelector(".auto-list")!.textContent!.trim()).toBe("Piano cottura");
     const chips = [...box.querySelectorAll(".zone-toggle")];
     expect(chips.map((c) => c.textContent!.trim())).toEqual(["Salone"]);

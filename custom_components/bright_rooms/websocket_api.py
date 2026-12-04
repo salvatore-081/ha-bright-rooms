@@ -52,6 +52,8 @@ def async_register(hass: HomeAssistant) -> None:
         ws_room_set_enabled,
         ws_area_set_enabled,
         ws_contribution_set,
+        ws_measure,
+        ws_measure_stop,
         ws_settings_save,
     ):
         websocket_api.async_register_command(hass, command)
@@ -80,7 +82,7 @@ def _engine(hass: HomeAssistant) -> BrightRoomsEngine:
 def _room(entry: ConfigEntry, room_id: str) -> ConfigSubentry:
     sub = entry.subentries.get(room_id)
     if sub is None or sub.subentry_type != SUBENTRY_ROOM:
-        raise _Error(ERR_NOT_FOUND, "Unknown room")
+        raise _Error(ERR_NOT_FOUND, "Unknown light zone")
     return sub
 
 
@@ -312,7 +314,7 @@ async def ws_room_set_enabled(
     """The room's Automatic switch."""
     engine = _engine(hass)
     if msg["room_id"] not in engine.rooms:
-        raise _Error(ERR_NOT_FOUND, "Unknown room")
+        raise _Error(ERR_NOT_FOUND, "Unknown light zone")
     engine.set_room_enabled(msg["room_id"], msg["enabled"])
     connection.send_result(msg["id"])
 
@@ -337,10 +339,52 @@ async def ws_contribution_set(
     engine = _engine(hass)
     room = engine.rooms.get(msg["room_id"])
     if room is None:
-        raise _Error(ERR_NOT_FOUND, "Unknown room")
+        raise _Error(ERR_NOT_FOUND, "Unknown light zone")
     if msg["entity_id"] not in room.cfg.lights:
-        raise _Error(ERR_NOT_FOUND, "The light is not one of the room's lights")
+        raise _Error(ERR_NOT_FOUND, "The light is not one of the zone's lights")
     engine.set_contribution(msg["room_id"], msg["entity_id"], msg["value"])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "bright_rooms/room/measure", vol.Required("room_id"): str}
+)
+@websocket_api.async_response
+@_handle
+async def ws_measure(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Measure every light of a zone on its own (progress in the snapshot)."""
+    room = _engine(hass).rooms.get(msg["room_id"])
+    if room is None:
+        raise _Error(ERR_NOT_FOUND, "Unknown light zone")
+    if error := room.start_measure():
+        messages = {
+            "not_supported": "The zone has no illuminance sensor of its own",
+            "busy": "The zone is already measuring its lights",
+        }
+        raise _Error(error, messages[error])
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "bright_rooms/room/measure_stop",
+        vol.Required("room_id"): str,
+    }
+)
+@websocket_api.async_response
+@_handle
+async def ws_measure_stop(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Stop measuring; the lights stay as they are."""
+    room = _engine(hass).rooms.get(msg["room_id"])
+    if room is None:
+        raise _Error(ERR_NOT_FOUND, "Unknown light zone")
+    room.stop_measure()
     connection.send_result(msg["id"])
 
 

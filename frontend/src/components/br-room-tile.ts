@@ -11,10 +11,13 @@ import {
   type FormatContext,
   LAST_ACTION_ICONS,
   ambientText,
+  blockedText,
+  darkSource,
   darkText,
   deadlineTemplate,
   formatAgo,
   formatLux,
+  hasOwnSensor,
   isOn,
   lastActionText,
   lightText,
@@ -198,6 +201,22 @@ export class BrRoomTile extends LitElement {
       .wait.band {
         color: var(--br-text);
       }
+      .blocked {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        padding: 8px 10px;
+        border-radius: 8px;
+        font-size: 0.85rem;
+        line-height: 1.4;
+        color: var(--br-text);
+        background: color-mix(in srgb, var(--br-warning) 14%, transparent);
+      }
+      .blocked ha-icon {
+        --mdc-icon-size: 18px;
+        flex: none;
+        color: var(--br-warning);
+      }
       .last.failed {
         color: var(--br-warning);
         font-weight: 500;
@@ -210,7 +229,10 @@ export class BrRoomTile extends LitElement {
     const { t } = this.ctx;
     const tone = statusTone(r.status);
     const template = deadlineTemplate(r, t);
-    const hasSensor = Boolean(r.config.illuminance_sensor);
+    // The thresholds and the raw reading belong to the zone's own sensor only.
+    const ownSensor = hasOwnSensor(r);
+    const showDark = darkSource(r) !== "sensor" || Boolean(r.config.illuminance_sensor);
+    const blocked = blockedText(r, t);
     return html`
       <div class="card">
         <div class="head tone-${tone} ${this.link ? "link" : ""}">
@@ -248,7 +270,7 @@ export class BrRoomTile extends LitElement {
               <span>${t("room.ambient")}</span>
               <span class="value">${ambientText(r, this.ctx)}</span>
               ${
-                hasSensor
+                showDark
                   ? html`<span class="chip tone-${r.dark === false ? "light" : "idle"}"
                       >${darkText(r, t)}</span
                     >`
@@ -263,7 +285,7 @@ export class BrRoomTile extends LitElement {
               }
             </div>
             ${
-              hasSensor
+              ownSensor
                 ? html`<br-lux-bar
                       .ambient=${r.ambient}
                       .darkBelow=${r.config.dark_below}
@@ -273,6 +295,13 @@ export class BrRoomTile extends LitElement {
                     <div class="raw">
                       ${t("room.raw", { lux: formatLux(r.raw_lux, this.ctx.language) })}
                     </div>`
+                : nothing
+            }
+            ${
+              blocked
+                ? html`<div class="blocked" role="note">
+                    <ha-icon icon="mdi:pause-circle-outline"></ha-icon><span>${blocked}</span>
+                  </div>`
                 : nothing
             }
           </div>
@@ -287,6 +316,13 @@ export class BrRoomTile extends LitElement {
             )}
           </ul>
           <div class="facts">
+            ${
+              r.config.turn_on === "never"
+                ? html`<div class="turn-on">
+                    <ha-icon icon="mdi:gesture-tap"></ha-icon>${t("room.turn_on_never")}
+                  </div>`
+                : nothing
+            }
             ${this._wait()}
             ${
               template && r.deadline
@@ -313,7 +349,7 @@ export class BrRoomTile extends LitElement {
     `;
   }
 
-  /** The active band and what it changes, or the room's wait before turning off. */
+  /** The active rule and what it changes, or the zone's wait before turning off. */
   private _wait() {
     const { t } = this.ctx;
     const r = this.room;
@@ -326,6 +362,10 @@ export class BrRoomTile extends LitElement {
         })}
       </div>`;
     const changes = [
+      eff.block_on ? t("band.no_turn_on") : "",
+      eff.brightness !== null && eff.brightness !== undefined
+        ? t("band.brightness", { pct: eff.brightness })
+        : "",
       eff.on_delay > 0 || active.band.on_delay !== null
         ? t("band.on_delay", { wait: formatSeconds(eff.on_delay) })
         : "",

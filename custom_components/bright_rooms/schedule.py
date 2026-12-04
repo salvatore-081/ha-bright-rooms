@@ -1,8 +1,9 @@
 """Bands of a room: pure functions, no Home Assistant.
 
-A band overrides some settings of its room while its conditions hold: a time
-window of the day (on some days) and/or the light, bright or dark, of this
-room or of another room of the entry. A time window is [start, end); one
+A band (a "rule" in the UI) overrides some settings of its room while its
+conditions hold: a time window of the day (on some days), the light, bright or
+dark, of this room or of another room of the entry, and/or the state of an
+entity. A time window is [start, end); one
 whose end is not after its start crosses midnight, and its days are the days
 it starts on. Without a time window, the days restrict by the current
 weekday. The first active band in the list wins.
@@ -25,13 +26,17 @@ NUMBER_OVERRIDES: dict[str, tuple[int, int]] = {
     "on_delay": (0, 600),
     "empty_wait": (0, 3600),
     "zone_wait": (0, 3600),
+    "brightness": (1, 100),  # %
 }
-OVERRIDES = (*NUMBER_OVERRIDES, "zone_sensors")
+OVERRIDES = (*NUMBER_OVERRIDES, "zone_sensors", "block_on")
 _TIME = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 _BINARY_SENSOR = re.compile(r"^binary_sensor\.[a-z0-9_]+$")
+_ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 # Dark state of a room by id (None: this room); None when unknown.
 DarkOf = Callable[[str | None], bool | None]
+# State of an entity by id; None when it does not exist.
+StateOf = Callable[[str], str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,10 +50,14 @@ class Band:
     days: frozenset[int]  # 0 = Monday; empty = every day
     light: str | None = None  # "bright" or "dark"
     light_room: str | None = None  # None: this room
+    entity: str | None = None  # condition: this entity's state is entity_state
+    entity_state: str | None = None
     on_delay: int | None = None
     empty_wait: int | None = None
     zone_wait: int | None = None
     zone_sensors: tuple[str, ...] | None = None
+    brightness: int | None = None  # % for automatic turn-ons
+    block_on: bool = False  # no automatic turn-on
 
     @classmethod
     def from_data(cls, data: dict[str, Any]) -> Band:
@@ -63,10 +72,14 @@ class Band:
             days=frozenset(WEEKDAYS.index(d) for d in data.get("days") or ()),
             light=data.get("light"),
             light_room=data.get("light_room"),
+            entity=data.get("entity"),
+            entity_state=data.get("entity_state"),
             on_delay=data.get("on_delay"),
             empty_wait=data.get("empty_wait"),
             zone_wait=data.get("zone_wait"),
             zone_sensors=tuple(zone) if zone is not None else None,
+            brightness=data.get("brightness"),
+            block_on=bool(data.get("block_on")),
         )
 
     @property
@@ -74,20 +87,17 @@ class Band:
         """Whether the band has a time window."""
         return self.start is not None and self.end is not None
 
-    @property
-    def label(self) -> str:
-        """Its name, or a description: time range and/or light."""
-        if self.name:
-            return self.name
-        parts = []
-        if self.timed:
-            parts.append(f"{_hhmm(self.start)}–{_hhmm(self.end)}")  # type: ignore[arg-type]
-        if self.light:
-            parts.append(self.light)
-        return " · ".join(parts)
-
-    def active(self, now: datetime, dark_of: DarkOf | None = None) -> bool:
+    def active(
+        self,
+        now: datetime,
+        dark_of: DarkOf | None = None,
+        state_of: StateOf | None = None,
+    ) -> bool:
         """Whether every condition of the band holds at this local time."""
+        if self.entity is not None:
+            state = state_of(self.entity) if state_of else None
+            if state is None or state != self.entity_state:
+                return False
         if self.light is not None:
             dark = dark_of(self.light_room) if dark_of else None
             if dark is None or dark != (self.light == "dark"):
@@ -121,10 +131,13 @@ def _hhmm(minutes: int) -> str:
 
 
 def active_band(
-    bands: Iterable[Band], now: datetime, dark_of: DarkOf | None = None
+    bands: Iterable[Band],
+    now: datetime,
+    dark_of: DarkOf | None = None,
+    state_of: StateOf | None = None,
 ) -> Band | None:
     """The first band active at this local time, if any."""
-    return next((band for band in bands if band.active(now, dark_of)), None)
+    return next((band for band in bands if band.active(now, dark_of, state_of)), None)
 
 
 def next_boundary(bands: Sequence[Band], now: datetime) -> datetime | None:
@@ -207,7 +220,21 @@ def _band(item: Any, used: set[str], rooms: set[str]) -> dict[str, Any] | None:
     light_room = None if _empty(item.get("light_room")) else item.get("light_room")
     if light_room is not None and light_room not in rooms:
         return None
-    if start is None and light is None:
+    entity = item.get("entity")
+    entity = None if _empty(entity) else entity
+    entity_state = item.get("entity_state")
+    if isinstance(entity_state, str):
+        entity_state = entity_state.strip()
+    entity_state = None if _empty(entity_state) else entity_state
+    if (entity is None) != (entity_state is None):
+        return None  # both or neither
+    if entity is not None and not (
+        isinstance(entity, str)
+        and _ENTITY.match(entity)
+        and isinstance(entity_state, str)
+    ):
+        return None
+    if start is None and light is None and entity is None:
         return None  # no condition
     band: dict[str, Any] = {
         "id": "",
@@ -217,6 +244,8 @@ def _band(item: Any, used: set[str], rooms: set[str]) -> dict[str, Any] | None:
         "days": [d for d in WEEKDAYS if d in days],
         "light": light,
         "light_room": light_room if light is not None else None,
+        "entity": entity,
+        "entity_state": entity_state,
     }
     for key, (low, high) in NUMBER_OVERRIDES.items():
         value = item.get(key)
@@ -236,6 +265,10 @@ def _band(item: Any, used: set[str], rooms: set[str]) -> dict[str, Any] | None:
             return None
         zone = list(dict.fromkeys(zone))
     band["zone_sensors"] = zone
+    block_on = item.get("block_on")
+    if block_on is not None and not isinstance(block_on, bool):
+        return None
+    band["block_on"] = True if block_on else None
     if all(band[key] is None for key in OVERRIDES):
         return None  # no override
     band_id = item.get("id")

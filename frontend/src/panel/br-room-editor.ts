@@ -8,10 +8,36 @@ import "../components/br-room-tile";
 import "../components/br-entities-card";
 import "../components/br-schedule-editor";
 import "../components/br-switch";
-import { errorMessage, fetchSchema, saveRoom, setContribution } from "../api";
+import {
+  errorText,
+  fetchSchema,
+  measureRoom,
+  saveRoom,
+  setContribution,
+  stopMeasure,
+} from "../api";
 import { confirmDialog } from "../components/br-confirm";
-import { type FormatContext, formatAgo, formatLux } from "../format";
-import { cleanData, formCallbacks, nestErrors, splitErrors, zoneFormGroups } from "../form";
+import {
+  type FormatContext,
+  darkSource,
+  formatAgo,
+  formatLux,
+  measureBlocker,
+  measureText,
+  rejectionText,
+} from "../format";
+import {
+  CUSTOM_FIELDS,
+  type FieldGroup,
+  cleanData,
+  fieldApplies,
+  formCallbacks,
+  localizeSelects,
+  nestErrors,
+  splitErrors,
+  zoneFormGroups,
+} from "../form";
+import { type HelpTexts, fetchHelp } from "../help";
 import { navigate, notify, panelPath } from "../nav";
 import {
   normalizeBands,
@@ -59,6 +85,11 @@ export class BrRoomEditor extends LitElement {
   /** Contributions being typed, by light. */
   @state() private _edits: Record<string, string> = {};
   @state() private _busyLight?: string;
+  /** Groups opened or closed by the user (the others follow their default). */
+  @state() private _toggled = new Set<string>();
+  @state() private _measureBusy = false;
+  /** Help of the fields and sections, from the integration's translations. */
+  @state() private _help: HelpTexts = {};
   private _loadedFor?: string;
 
   static styles = [
@@ -108,6 +139,49 @@ export class BrRoomEditor extends LitElement {
       }
       .section h2 ha-icon {
         color: var(--br-muted);
+      }
+      .section h2 button.fold {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0;
+        border: none;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        border-radius: 8px;
+      }
+      .section h2 button.fold:focus-visible {
+        outline: 2px solid var(--br-primary);
+        outline-offset: 2px;
+      }
+      .section h2 .chevron {
+        margin-left: auto;
+        transition: transform 0.15s;
+      }
+      .section.open h2 .chevron {
+        transform: rotate(180deg);
+      }
+      .section.closed h2 {
+        padding-bottom: 16px;
+      }
+      .measure {
+        display: grid;
+        gap: 8px;
+        padding: 0 16px 8px;
+      }
+      .measure .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .rejection {
+        color: var(--br-warning);
+        font-size: 0.85rem;
       }
       .section .card-content {
         padding-top: 8px;
@@ -251,6 +325,7 @@ export class BrRoomEditor extends LitElement {
     this._errors = {};
     this._loadError = undefined;
     this._edits = {};
+    fetchHelp(this.hass, this.hass.language || "en").then((help) => (this._help = help));
     try {
       const form = await fetchSchema(this.hass, this.roomId);
       this._schema = form.schema;
@@ -259,7 +334,7 @@ export class BrRoomEditor extends LitElement {
       this._bands = normalizeBands(schedule);
       this._showBandErrors = false;
     } catch (err) {
-      this._loadError = errorMessage(err);
+      this._loadError = errorText(err, this.ctx.t);
     }
   }
 
@@ -310,35 +385,10 @@ export class BrRoomEditor extends LitElement {
       </div>`;
     const cb = formCallbacks(t);
     const { base, fields } = splitErrors(this._errors);
+    const groups = zoneFormGroups(localizeSelects(this._schema, t), this._data);
     return html`
       ${base ? html`<div class="error-box">${cb.computeError(base)}</div>` : nothing}
-      ${zoneFormGroups(this._schema).map(
-        (group) =>
-          html`<div class="card section ${group.key}">
-            <h2><ha-icon .icon=${group.icon}></ha-icon>${t(`editor.section_${group.key}`)}</h2>
-            ${
-              group.key === "area" || group.key === "daylight" || group.key === "off"
-                ? html`<div class="card-content hint">${t(`editor.hint_${group.key}`)}</div>`
-                : nothing
-            }
-            ${group.key === "neighbors" ? this._neighbors(fields) : nothing}
-            ${group.key === "daylight" ? this._otherLights() : nothing}
-            <div class="card-content" ?hidden=${group.schema.length === 0}>
-              <ha-form
-                .hass=${this.hass}
-                .data=${this._data}
-                .schema=${group.schema}
-                .error=${nestErrors(group.schema, fields)}
-                .computeLabel=${cb.computeLabel}
-                .computeHelper=${cb.computeHelper}
-                .computeError=${cb.computeError}
-                .localizeValue=${cb.localizeValue}
-                .disabled=${this._saving}
-                @value-changed=${this._changed}
-              ></ha-form>
-            </div>
-          </div>`,
-      )}
+      ${this._hiddenErrors(fields)} ${groups.map((group) => this._group(group, fields))}
       ${this._schedule(fields)}
       <div class="actions">
         <button class="btn filled" ?disabled=${this._saving} @click=${this._save}>
@@ -359,7 +409,111 @@ export class BrRoomEditor extends LitElement {
     `;
   }
 
-  /** Nearby presence: the other zones of this room, zones of other rooms, the sensors in use. */
+  /** Errors of fields that are not shown (they do not apply now), listed above the form. */
+  private _hiddenErrors(fields: Record<string, string>) {
+    const { t } = this.ctx;
+    const cb = formCallbacks(t);
+    const hidden = Object.entries(fields).filter(
+      ([name]) =>
+        !name.startsWith("schedule") &&
+        !CUSTOM_FIELDS.includes(name) &&
+        this._schema?.some((f) => f.name === name) &&
+        !fieldApplies(name, this._data),
+    );
+    if (!hidden.length) return nothing;
+    return html`<div class="error-box hidden-errors">
+      ${hidden.map(
+        ([name, error]) => html`<div>${t(`field.${name}`)}: ${cb.computeError(error)}</div>`,
+      )}
+    </div>`;
+  }
+
+  /** A group of the form is open: by default unless collapsed; always with an error in it. */
+  private _isOpen(group: FieldGroup, fields: Record<string, string>): boolean {
+    const own = group.schema.some((f) => f.name in fields);
+    const drawn =
+      (group.key === "nearby" && ("neighbor_zones" in fields || "auto_neighbors" in fields)) ||
+      (group.key === "advanced" && "auto_other_lights" in fields);
+    if (own || drawn) return true;
+    return Boolean(group.collapsed) === this._toggled.has(group.key);
+  }
+
+  private _toggleGroup(key: string) {
+    const next = new Set(this._toggled);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    this._toggled = next;
+  }
+
+  private _group(group: FieldGroup, fields: Record<string, string>) {
+    const { t } = this.ctx;
+    const cb = formCallbacks(t, this._help);
+    const open = this._isOpen(group, fields);
+    const title = t(`section.${group.key}`);
+    const icon = html`<ha-icon .icon=${group.icon}></ha-icon>`;
+    const help = this._help[`section:${group.key}`];
+    const bodyId = `group-${group.key}`;
+    return html`<div class="card section ${group.key} ${open ? "open" : "closed"}">
+      <h2>
+        ${
+          group.collapsed
+            ? html`<button
+                class="fold"
+                aria-expanded=${open ? "true" : "false"}
+                aria-controls=${bodyId}
+                @click=${() => this._toggleGroup(group.key)}
+              >
+                ${icon}${title}<ha-icon class="chevron" icon="mdi:chevron-down"></ha-icon>
+              </button>`
+            : html`${icon}${title}`
+        }
+      </h2>
+      ${
+        open
+          ? html`<div id=${bodyId}>
+              ${help ? html`<div class="card-content hint">${help}</div>` : nothing}
+              ${group.key === "nearby" ? this._neighbors(fields) : nothing}
+              ${group.key === "advanced" && fieldApplies("auto_other_lights", this._data) ? this._otherLights() : nothing}
+              <div class="card-content" ?hidden=${group.schema.length === 0}>
+                <ha-form
+                  .hass=${this.hass}
+                  .data=${this._data}
+                  .schema=${group.schema}
+                  .error=${nestErrors(group.schema, fields)}
+                  .computeLabel=${cb.computeLabel}
+                  .computeHelper=${cb.computeHelper}
+                  .computeError=${cb.computeError}
+                  .localizeValue=${cb.localizeValue}
+                  .disabled=${this._saving}
+                  @value-changed=${this._changed}
+                ></ha-form>
+              </div>
+            </div>`
+          : nothing
+      }
+    </div>`;
+  }
+
+  /** A switch drawn by the editor, with the field's label and help. */
+  private _switchField(name: string, checked: boolean, detail: unknown) {
+    const { t } = this.ctx;
+    return html`<div class="switch-row">
+      <br-switch
+        class=${name.replaceAll("_", "-")}
+        .checked=${checked}
+        .label=${t(`field.${name}`)}
+        .disabled=${this._saving}
+        @change=${(ev: CustomEvent<{ checked: boolean }>) =>
+          (this._data = { ...this._data, [name]: ev.detail.checked })}
+      ></br-switch>
+      <div>
+        <div>${t(`field.${name}`)}</div>
+        ${this._help[name] ? html`<div class="hint">${this._help[name]}</div>` : nothing} ${detail}
+      </div>
+    </div>`;
+  }
+
+  /** Nearby presence: the other zones of this area, zones of other areas, the sensors in use. */
   private _neighbors(fields: Record<string, string>) {
     const { t } = this.ctx;
     const cb = formCallbacks(t);
@@ -374,28 +528,24 @@ export class BrRoomEditor extends LitElement {
     const error = fields.neighbor_zones ?? fields.auto_neighbors;
     const effective = this._room?.neighbors?.effective;
     return html`<div class="card-content neighbors-custom">
-      <div class="switch-row">
-        <br-switch
-          class="auto-neighbors"
-          .checked=${auto}
-          .label=${t("neighbors.auto")}
-          .disabled=${this._saving}
-          @change=${(ev: CustomEvent<{ checked: boolean }>) =>
-            (this._data = { ...this._data, auto_neighbors: ev.detail.checked })}
-        ></br-switch>
-        <div>
-          <div>${t("neighbors.auto")}</div>
-          <div class="hint auto-list">
-            ${
-              sameArea.length
-                ? sameArea.map((z) => z.name).join(", ")
-                : t(area ? "neighbors.auto_none" : "neighbors.auto_no_area")
-            }
-          </div>
-        </div>
-      </div>
+      ${this._switchField(
+        "auto_neighbors",
+        auto,
+        html`<div class="hint auto-list">
+          ${
+            sameArea.length
+              ? sameArea.map((z) => z.name).join(", ")
+              : t(area ? "neighbors.auto_none" : "neighbors.auto_no_area")
+          }
+        </div>`,
+      )}
       <fieldset class="other-zones">
-        <legend>${t("neighbors.zones")}</legend>
+        <legend>${t("field.neighbor_zones")}</legend>
+        ${
+          this._help.neighbor_zones
+            ? html`<div class="hint">${this._help.neighbor_zones}</div>`
+            : nothing
+        }
         ${
           others.length || unknown.length
             ? html`<div class="zone-chips">
@@ -426,11 +576,10 @@ export class BrRoomEditor extends LitElement {
             </div>`
           : nothing
       }
-      <div class="hint">${t("neighbors.sensors_hint")}</div>
     </div>`;
   }
 
-  /** Other lights: those of the other zones of this room, and those in use. */
+  /** Other lights: those of the other zones of this area, and those in use. */
   private _otherLights() {
     const { t } = this.ctx;
     const area = this._data.area as string | undefined;
@@ -439,26 +588,17 @@ export class BrRoomEditor extends LitElement {
     const auto = this._data.auto_other_lights !== false;
     const effective = this._room?.other_lights?.effective;
     return html`<div class="card-content neighbors-custom other-lights">
-      <div class="switch-row">
-        <br-switch
-          class="auto-other-lights"
-          .checked=${auto}
-          .label=${t("other_lights.auto")}
-          .disabled=${this._saving}
-          @change=${(ev: CustomEvent<{ checked: boolean }>) =>
-            (this._data = { ...this._data, auto_other_lights: ev.detail.checked })}
-        ></br-switch>
-        <div>
-          <div>${t("other_lights.auto")}</div>
-          <div class="hint auto-lights">
-            ${
-              lights.length
-                ? lights.join(", ")
-                : t(area ? "other_lights.auto_none" : "neighbors.auto_no_area")
-            }
-          </div>
-        </div>
-      </div>
+      ${this._switchField(
+        "auto_other_lights",
+        auto,
+        html`<div class="hint auto-lights">
+          ${
+            lights.length
+              ? lights.join(", ")
+              : t(area ? "other_lights.auto_none" : "neighbors.auto_no_area")
+          }
+        </div>`,
+      )}
       ${
         effective
           ? html`<div class="in-use">
@@ -483,8 +623,8 @@ export class BrRoomEditor extends LitElement {
     const { t } = this.ctx;
     const room = this._room;
     return html`<div class="card section schedule">
-      <h2><ha-icon icon="mdi:tune-vertical"></ha-icon>${t("editor.section_schedule")}</h2>
-      <div class="card-content hint">${t("editor.hint_schedule")}</div>
+      <h2><ha-icon icon="mdi:tune-vertical"></ha-icon>${t("section.schedule")}</h2>
+      <div class="card-content hint">${t("section_help.schedule")}</div>
       <div class="card-content">
         <br-schedule-editor
           .ctx=${this.ctx}
@@ -498,6 +638,7 @@ export class BrRoomEditor extends LitElement {
             ...roomValues(this._data),
             zone_sensors: room?.neighbors?.effective ?? roomValues(this._data).zone_sensors,
           }}
+          .brightnessMode=${(this._data.brightness_mode as string | undefined) || "keep"}
           .saveError=${scheduleSaveError(fields)}
           .showErrors=${this._showBandErrors}
           .disabled=${this._saving}
@@ -507,14 +648,85 @@ export class BrRoomEditor extends LitElement {
     </div>`;
   }
 
+  /** Contributions and measuring, from the saved settings of the zone. */
   private _contributions(room: RoomSnapshot) {
     const { t } = this.ctx;
-    return html`<div class="card section">
+    const source = darkSource(room);
+    return html`<div class="card section contributions">
       <h2><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon>${t("contrib.title")}</h2>
-      <div class="card-content hint">${t("contrib.hint")}</div>
-      ${room.lights.map((light) => this._contribution(room, light))}
+      ${
+        source === "sensor"
+          ? html`<div class="card-content hint">${t("contrib.hint")}</div>
+              ${this._measure(room)} ${room.lights.map((light) => this._contribution(room, light))}`
+          : html`<div class="card-content hint">${t(`contrib.unused_${source}`)}</div>`
+      }
       <div style="height:6px"></div>
     </div>`;
+  }
+
+  /** "Measure lights": progress, last result, or why it is not possible. */
+  private _measure(room: RoomSnapshot) {
+    const { t } = this.ctx;
+    const blocker = measureBlocker(room);
+    const running = room.measure?.running === true;
+    const status = measureText(room, this.ctx);
+    const minutes = Math.max(
+      1,
+      Math.ceil((room.lights.length * 2 * (this.snapshot.settings?.settle_seconds ?? 75)) / 60),
+    );
+    return html`<div class="measure">
+      <div class="row">
+        ${
+          running
+            ? html`<button
+                class="btn measure-stop"
+                ?disabled=${this._measureBusy}
+                @click=${() => this._stopMeasure(room)}
+              >
+                <ha-icon icon="mdi:stop"></ha-icon>${t("measure.stop")}
+              </button>`
+            : html`<button
+                class="btn measure-start"
+                ?disabled=${this._measureBusy || blocker !== null}
+                @click=${() => this._startMeasure(room)}
+              >
+                <ha-icon icon="mdi:ruler"></ha-icon>${t("measure.button")}
+              </button>`
+        }
+        ${status ? html`<span class="measure-status" role="status">${status}</span>` : nothing}
+      </div>
+      <div class="hint">${blocker ? t(`measure.${blocker}`) : t("measure.hint", { minutes })}</div>
+    </div>`;
+  }
+
+  private async _startMeasure(room: RoomSnapshot) {
+    const { t } = this.ctx;
+    const ok = await confirmDialog(this.renderRoot as ShadowRoot, {
+      title: t("measure.confirm_title", { room: room.name }),
+      text: t("measure.confirm_text"),
+      confirm: t("measure.button"),
+      cancel: t("common.cancel"),
+    });
+    if (!ok) return;
+    this._measureBusy = true;
+    try {
+      await measureRoom(this.hass, room.id);
+    } catch (err) {
+      notify(this, errorText(err, t));
+    } finally {
+      this._measureBusy = false;
+    }
+  }
+
+  private async _stopMeasure(room: RoomSnapshot) {
+    this._measureBusy = true;
+    try {
+      await stopMeasure(this.hass, room.id);
+    } catch (err) {
+      notify(this, errorText(err, this.ctx.t));
+    } finally {
+      this._measureBusy = false;
+    }
   }
 
   private _contribution(room: RoomSnapshot, light: LightSnapshot) {
@@ -533,11 +745,15 @@ export class BrRoomEditor extends LitElement {
             .filter(Boolean)
             .join(" · ");
     const id = `c-${light.entity_id}`;
+    const rejection = rejectionText(light, t);
+    const blocking = room.blocked_by?.includes(light.entity_id) ?? false;
     return html`<div class="contribution">
       <label class="lname" for=${id}>${light.name}</label>
       <div class="meta">
         ${light.contribution === null ? nothing : html`${formatLux(light.contribution, this.ctx.language)} · `}${meta}
       </div>
+      ${blocking ? html`<div class="rejection blocking">${t("contrib.blocking")}</div>` : nothing}
+      ${rejection ? html`<div class="rejection">${rejection}</div>` : nothing}
       <div class="edit">
         <input
           id=${id}
@@ -609,7 +825,7 @@ export class BrRoomEditor extends LitElement {
           : t("toast.contribution_saved", { light: light.name }),
       );
     } catch (err) {
-      notify(this, errorMessage(err));
+      notify(this, errorText(err, t));
     } finally {
       this._busyLight = undefined;
     }
@@ -653,7 +869,7 @@ export class BrRoomEditor extends LitElement {
       else if (res.room_id) navigate(panelPath(`/rooms/${res.room_id}`), true);
       else navigate(panelPath("/rooms"));
     } catch (err) {
-      this._errors = { base: errorMessage(err) };
+      this._errors = { base: errorText(err, t) };
     } finally {
       this._saving = false;
     }

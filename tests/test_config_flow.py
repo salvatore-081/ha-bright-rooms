@@ -25,6 +25,7 @@ from custom_components.bright_rooms.const import (
     SETTINGS_DEFAULTS,
     SUBENTRY_ROOM,
 )
+from custom_components.bright_rooms.schema import nest_sections
 
 
 async def _create(hass: HomeAssistant):
@@ -72,7 +73,7 @@ async def test_room_subentry(hass: HomeAssistant) -> None:
         )
         assert result["type"] is FlowResultType.FORM
         return await hass.config_entries.subentries.async_configure(
-            result["flow_id"], data
+            result["flow_id"], nest_sections(data)
         )
 
     data = _room(kitchen.id)
@@ -118,7 +119,8 @@ async def test_room_subentry(hass: HomeAssistant) -> None:
     )
     assert result["step_id"] == "reconfigure"
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], _room(kitchen.id, name="cooktop", **{CONF_EMPTY_WAIT: 60.0})
+        result["flow_id"],
+        nest_sections(_room(kitchen.id, name="cooktop", **{CONF_EMPTY_WAIT: 60.0})),
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -143,7 +145,8 @@ async def test_room_subentry(hass: HomeAssistant) -> None:
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], _room(kitchen.id, name="cooktop", **{CONF_EMPTY_WAIT: 45})
+        result["flow_id"],
+        nest_sections(_room(kitchen.id, name="cooktop", **{CONF_EMPTY_WAIT: 45})),
     )
     assert result["reason"] == "reconfigure_successful"
     data = entry.subentries[subentry.subentry_id].data
@@ -160,8 +163,11 @@ async def test_brightness_lux_equal_is_an_error(hass: HomeAssistant) -> None:
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        _room(
-            kitchen.id, **{CONF_BRIGHTNESS_DARK_LUX: 50, CONF_BRIGHTNESS_FULL_LUX: 50}
+        nest_sections(
+            _room(
+                kitchen.id,
+                **{CONF_BRIGHTNESS_DARK_LUX: 50, CONF_BRIGHTNESS_FULL_LUX: 50},
+            )
         ),
     )
     assert result["errors"] == {CONF_BRIGHTNESS_FULL_LUX: "brightness_lux_order"}
@@ -189,7 +195,7 @@ async def test_room_with_passage_sensors_only(hass: HomeAssistant) -> None:
             (entry.entry_id, SUBENTRY_ROOM), context={"source": SOURCE_USER}
         )
         return await hass.config_entries.subentries.async_configure(
-            result["flow_id"], data
+            result["flow_id"], nest_sections(data)
         )
 
     data = _room(area.id, name="Box")

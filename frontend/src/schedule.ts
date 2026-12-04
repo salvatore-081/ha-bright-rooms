@@ -1,7 +1,8 @@
-// Bands of a room (config key `schedule`): formatting and validation.
-// A band holds in a time window, with a given measured light, or both; the
-// first active band in list order overrides some room settings, and outside
-// the bands the room's own values apply.
+// Rules of a zone (config key `schedule`, "bands" in the code): formatting and
+// validation. A rule holds in a time window, with a given measured light,
+// while an entity is in a given state, or a mix; the first active rule in list
+// order overrides some zone settings, and outside the rules the zone's own
+// values apply.
 
 import type { FormatContext } from "./format";
 import type { Localize } from "./localize";
@@ -14,6 +15,8 @@ export const MAX_BANDS = 8;
 /** Limits of the overrides, as the room's own settings (seconds). */
 export const WAIT_MAX = 3600;
 export const ON_DELAY_MAX = 600;
+export const BRIGHTNESS_MIN = 1;
+export const BRIGHTNESS_MAX = 100;
 export const LIGHTS: readonly BandLight[] = ["bright", "dark"];
 
 const CLOCK = /^([01]\d|2[0-3]):([0-5]\d)(:[0-5]\d)?$/;
@@ -100,7 +103,16 @@ export interface SummaryOptions {
   roomNames?: Record<string, string>;
   /** The room the band belongs to: its own id as light_room counts as "this room". */
   roomId?: string;
+  /** The name of an entity (an entity condition); default: its id. */
+  entityName?: (entityId: string) => string;
 }
+
+/** 'Guests is "on"'; "" without an entity condition. */
+export const entityText = (band: Band, t: Localize, opts: SummaryOptions = {}): string => {
+  if (!band.entity) return "";
+  const entity = opts.entityName?.(band.entity) ?? band.entity;
+  return t("band.entity_text", { entity, state: band.entity_state ?? "" });
+};
 
 /** "Dark", "Dark (Table)", "Bright"; "" without a light condition. */
 export const lightText = (band: Band, t: Localize, opts: SummaryOptions = {}): string => {
@@ -117,7 +129,10 @@ export const conditionsText = (band: Band, ctx: FormatContext, opts: SummaryOpti
   const time = [someDays(band.days) ? daysText(band.days, t) : "", bandRange(band, ctx)]
     .filter(Boolean)
     .join(" ");
-  return [lightText(band, t, opts), time].filter(Boolean).join(" · ") || t("band.always");
+  return (
+    [lightText(band, t, opts), entityText(band, t, opts), time].filter(Boolean).join(" · ") ||
+    t("band.always")
+  );
 };
 
 /** "zone: none", "zones: 2"; "" when the room's own zone applies. */
@@ -128,9 +143,11 @@ export const zoneText = (zones: readonly string[] | null | undefined, t: Localiz
       ? t("band.zone_none")
       : t("band.zone_count", { n: zones.length });
 
-/** "on after 20 s · wait 90 s · zone wait 5 min · zone: none": what the band changes. */
+/** "no automatic turn-on · brightness 40 % · on after 20 s · wait 90 s · …": what the rule changes. */
 export const overridesText = (band: Band, t: Localize): string =>
   [
+    band.block_on ? t("band.no_turn_on") : "",
+    none(band.brightness) ? "" : t("band.brightness", { pct: band.brightness! }),
     none(band.on_delay) ? "" : t("band.on_delay", { wait: formatSeconds(band.on_delay!) }),
     none(band.empty_wait) ? "" : t("band.empty_wait", { wait: formatSeconds(band.empty_wait!) }),
     none(band.zone_wait) ? "" : t("band.zone_wait", { wait: formatSeconds(band.zone_wait!) }),
@@ -143,12 +160,14 @@ export const overridesText = (band: Band, t: Localize): string =>
 export const bandSummary = (band: Band, ctx: FormatContext, opts: SummaryOptions = {}) =>
   [conditionsText(band, ctx, opts), overridesText(band, ctx.t)].filter(Boolean).join(" · ");
 
-/** The band's name, or "Band 2" by its position. */
+/** The rule's name, or "Rule 2" by its position. */
 export const bandName = (band: Band, index: number, t: Localize): string =>
   band.name?.trim() || t("band.n", { n: index + 1 });
 
-const inRange = (v: number | null | undefined, max: number) =>
-  none(v) || (Number.isInteger(v) && v! >= 0 && v! <= max);
+const inRange = (v: number | null | undefined, max: number, min = 0) =>
+  none(v) || (Number.isInteger(v) && v! >= min && v! <= max);
+
+const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 
 /** Error keys of one band (strings band_error.<key>); empty when valid. */
 export const bandErrors = (band: Band): string[] => {
@@ -160,12 +179,19 @@ export const bandErrors = (band: Band): string[] => {
   if (endSet && clockMinutes(band.end) === null) errors.push("end");
   if (band.light !== null && band.light !== undefined && !LIGHTS.includes(band.light))
     errors.push("light");
-  if (!startSet && !endSet && !band.light) errors.push("no_condition");
+  const entitySet = Boolean(band.entity);
+  const stateSet = Boolean(band.entity_state?.trim());
+  if (entitySet !== stateSet) errors.push("entity_pair");
+  if (entitySet && !ENTITY_ID.test(band.entity!)) errors.push("entity");
+  if (!startSet && !endSet && !band.light && !entitySet && !stateSet) errors.push("no_condition");
   if (band.days?.some((d) => !(DAYS as readonly string[]).includes(d))) errors.push("days");
   if (!inRange(band.on_delay, ON_DELAY_MAX)) errors.push("on_delay_range");
   if (!inRange(band.empty_wait, WAIT_MAX) || !inRange(band.zone_wait, WAIT_MAX))
     errors.push("wait_range");
+  if (!inRange(band.brightness, BRIGHTNESS_MAX, BRIGHTNESS_MIN)) errors.push("brightness_range");
   if (
+    !band.block_on &&
+    none(band.brightness) &&
     none(band.on_delay) &&
     none(band.empty_wait) &&
     none(band.zone_wait) &&
@@ -237,14 +263,18 @@ export const normalizeBands = (value: unknown): Band[] =>
         days: DAYS.filter((d) => (raw.days ?? []).includes(d)),
         light: raw.light === "bright" || raw.light === "dark" ? raw.light : null,
         light_room: raw.light_room ?? null,
+        entity: raw.entity || null,
+        entity_state: raw.entity_state ?? null,
         on_delay: numberOrNull(raw.on_delay),
         empty_wait: numberOrNull(raw.empty_wait),
         zone_wait: numberOrNull(raw.zone_wait),
         zone_sensors: Array.isArray(raw.zone_sensors) ? [...raw.zone_sensors] : null,
+        brightness: numberOrNull(raw.brightness),
+        block_on: raw.block_on === true ? true : null,
       }))
     : [];
 
-/** The bands as saved: empty names and times as null; new bands without an id. */
+/** The rules as saved: empty names, times and entity condition as null; new rules without an id. */
 export const serializeBands = (bands: Band[]): Band[] =>
   bands.map((b) => ({
     ...(b.id ? { id: b.id } : {}),
@@ -254,10 +284,14 @@ export const serializeBands = (bands: Band[]): Band[] =>
     days: [...b.days],
     light: b.light ?? null,
     light_room: b.light ? (b.light_room ?? null) : null,
+    entity: b.entity?.trim() || null,
+    entity_state: b.entity_state?.trim() || null,
     on_delay: b.on_delay ?? null,
     empty_wait: b.empty_wait ?? null,
     zone_wait: b.zone_wait ?? null,
     zone_sensors: b.zone_sensors ? [...b.zone_sensors] : null,
+    brightness: b.brightness ?? null,
+    block_on: b.block_on ? true : null,
   }));
 
 /** The room's own values of what a band can override. */
@@ -266,6 +300,9 @@ export const roomValues = (config: Record<string, unknown>) => ({
   empty_wait: Number(config.empty_wait ?? 30),
   zone_wait: Number(config.zone_wait ?? 150),
   zone_sensors: Array.isArray(config.zone_sensors) ? (config.zone_sensors as string[]) : [],
+  /** No rule brightness: the zone's brightness_mode applies. */
+  brightness: null as number | null,
+  block_on: false as boolean,
 });
 
 /** The values in force for a room: the snapshot's, or the room's own. */

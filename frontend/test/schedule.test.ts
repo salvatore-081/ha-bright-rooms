@@ -104,15 +104,26 @@ describe("band formatting", () => {
     expect(formatSeconds(120)).toBe("2 min");
     expect(formatSeconds(90)).toBe("1 min 30 s");
     expect(zoneText(null, it_)).toBe("");
-    expect(zoneText([], it_)).toBe("presenze vicine: nessuna");
+    expect(zoneText([], it_)).toBe("presenza vicina: nessuna");
     expect(zoneText(["binary_sensor.a", "binary_sensor.b"], en)).toBe("nearby presence: 2 sensors");
     expect(overridesText(band({ on_delay: 20, zone_wait: 300, zone_sensors: [] }), it_)).toBe(
-      "accensione 20 s · attesa 1 min 30 s · attesa con presenze vicine 5 min · presenze vicine: nessuna",
+      "ritardo di accensione 20 s · attesa 1 min 30 s · attesa per la presenza vicina 5 min · presenza vicina: nessuna",
     );
     expect(bandSummary(room().config.schedule![1], ctxIt, names)).toBe(
-      "Col buio (Tavolo) · Lun–Ven 17:00–23:00 · accensione 20 s · presenze vicine: nessuna",
+      "Col buio (Tavolo) · Lun–Ven 17:00–23:00 · ritardo di accensione 20 s · presenza vicina: nessuna",
     );
-    expect(bandName(band({ name: " " }), 1, it_)).toBe("Fascia 2");
+    expect(bandName(band({ name: " " }), 1, it_)).toBe("Regola 2");
+    expect(overridesText(band({ empty_wait: null, block_on: true, brightness: 40 }), en)).toBe(
+      "no automatic turn-on · brightness 40 %",
+    );
+    const guests = band({
+      entity: "input_boolean.guests",
+      entity_state: "on",
+      start: null,
+      end: null,
+    });
+    expect(conditionsText(guests, ctx)).toBe('input_boolean.guests is "on"');
+    expect(conditionsText(guests, ctxIt, { entityName: () => "Ospiti" })).toBe('Ospiti è "on"');
   });
 });
 
@@ -127,6 +138,16 @@ describe("band validation", () => {
     expect(bandErrors(band({ start: "25:00" }))).toEqual(["start"]);
     expect(bandErrors(band({ light: "dim" as never }))).toEqual(["light"]);
     expect(bandErrors(band({ days: ["mon", "xyz"] }))).toEqual(["days"]);
+    // An entity state is a condition; entity and state both or neither.
+    const noTime = { start: null, end: null };
+    expect(
+      bandErrors(band({ ...noTime, entity: "input_boolean.guests", entity_state: "on" })),
+    ).toEqual([]);
+    expect(bandErrors(band({ entity: "input_boolean.guests", entity_state: " " }))).toEqual([
+      "entity_pair",
+    ]);
+    expect(bandErrors(band({ entity: "", entity_state: "on" }))).toEqual(["entity_pair"]);
+    expect(bandErrors(band({ entity: "guests", entity_state: "on" }))).toEqual(["entity"]);
   });
 
   it("needs an override within its range", () => {
@@ -136,6 +157,11 @@ describe("band validation", () => {
     expect(bandErrors(band({ on_delay: 601 }))).toEqual(["on_delay_range"]);
     expect(bandErrors(band({ empty_wait: 4000 }))).toEqual(["wait_range"]);
     expect(bandErrors(band({ zone_wait: 1.5 }))).toEqual(["wait_range"]);
+    expect(bandErrors(band({ empty_wait: null, brightness: 30 }))).toEqual([]);
+    expect(bandErrors(band({ empty_wait: null, block_on: true }))).toEqual([]);
+    expect(bandErrors(band({ empty_wait: null, block_on: false }))).toEqual(["no_override"]);
+    expect(bandErrors(band({ brightness: 0 }))).toEqual(["brightness_range"]);
+    expect(bandErrors(band({ brightness: 101 }))).toEqual(["brightness_range"]);
   });
 
   it("checks the list, at most 8 bands", () => {
@@ -175,12 +201,36 @@ describe("band validation", () => {
       days: ["mon", "sun"],
       light: null,
       light_room: null,
+      entity: null,
+      entity_state: null,
       on_delay: null,
       empty_wait: 60,
       zone_wait: null,
       zone_sensors: null,
+      brightness: null,
+      block_on: null,
     });
     expect(normalizeBands(undefined)).toEqual([]);
+    // The 0.4.0 keys survive a load and a save.
+    const full = {
+      id: "y",
+      name: "Guests",
+      start: null,
+      end: null,
+      days: [],
+      light: null,
+      light_room: null,
+      entity: "input_boolean.guests",
+      entity_state: " on ",
+      on_delay: null,
+      empty_wait: null,
+      zone_wait: null,
+      zone_sensors: null,
+      brightness: 40,
+      block_on: true,
+    };
+    expect(serializeBands(normalizeBands([full]))).toEqual([{ ...full, entity_state: "on" }]);
+    expect(normalizeBands([{ ...full, block_on: false }])[0].block_on).toBeNull();
     const fresh = {
       ...newBand(),
       name: "  ",
@@ -202,12 +252,16 @@ describe("band validation", () => {
       empty_wait: 30,
       zone_wait: 150,
       zone_sensors: ["binary_sensor.salone_presenza"],
+      brightness: null,
+      block_on: false,
     });
     expect(roomValues({ on_delay: 5 })).toEqual({
       on_delay: 5,
       empty_wait: 30,
       zone_wait: 150,
       zone_sensors: [],
+      brightness: null,
+      block_on: false,
     });
   });
 });
@@ -240,9 +294,9 @@ describe("band editor", () => {
     expect(text(rows[0])).toContain("Sera");
     expect(text(rows[0])).toContain("19:00–23:30 · attesa 1 min 30 s");
     expect(rows[0].querySelector(".active-marker")?.textContent).toContain("Attiva ora");
-    expect(text(rows[1])).toContain("Fascia 2");
+    expect(text(rows[1])).toContain("Regola 2");
     expect(text(rows[1])).toContain(
-      "Col buio (Tavolo) · Lun–Ven 17:00–23:00 · accensione 20 s · presenze vicine: nessuna",
+      "Col buio (Tavolo) · Lun–Ven 17:00–23:00 · ritardo di accensione 20 s · presenza vicina: nessuna",
     );
     expect(rows[1].querySelector(".active-marker")).toBeNull();
     expect(root.querySelector(".body")).toBeNull(); // saved bands start closed
@@ -256,8 +310,8 @@ describe("band editor", () => {
     expect(light.value).toBe("dark");
     expect([...light.options].map((o) => o.textContent!.trim())).toEqual([
       "Qualsiasi luce",
-      "Con luce (chiaro)",
-      "Col buio",
+      "Quando è chiaro",
+      "Quando è buio",
     ]);
     const roomSelect = root.querySelector(".room-select") as HTMLSelectElement;
     // This room is "questa zona", not listed again.
@@ -272,7 +326,7 @@ describe("band editor", () => {
     // The time window and days are shown, with the zone switch on and empty.
     expect(root.querySelectorAll('input[type="time"]')).toHaveLength(2);
     expect(text(root.querySelector(".zones")!)).toContain(
-      "in questa fascia niente presenze vicine",
+      "nessuna presenza vicina finché vale questa regola",
     );
     light.value = "";
     light.dispatchEvent(new Event("change"));
@@ -304,6 +358,42 @@ describe("band editor", () => {
     expect(root.querySelector(".errors")).toBeNull();
   });
 
+  it("sets an entity condition, a brightness and no automatic turn-on", async () => {
+    const { el, root, events } = await editor({ ctx, bands: [band()], brightnessMode: "ambient" });
+    (root.querySelector(".band .toggle") as HTMLButtonElement).click();
+    await el.updateComplete;
+    const entitySwitch = root.querySelector(".entity br-switch") as BrSwitch;
+    await entitySwitch.updateComplete;
+    (entitySwitch.shadowRoot!.querySelector("button") as HTMLButtonElement).click();
+    await el.updateComplete;
+    expect(events.at(-1)![0]).toMatchObject({ entity: "", entity_state: "" });
+    const entity = root.querySelector(".entity-text") as HTMLInputElement;
+    entity.value = " input_boolean.guests ";
+    entity.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    // Half filled: the error shows.
+    expect(text(root.querySelector(".errors")!)).toContain("Choose both the entity and its state");
+    const state = root.querySelector(".entity-state") as HTMLInputElement;
+    state.value = "on";
+    state.dispatchEvent(new Event("input"));
+    await el.updateComplete;
+    expect(events.at(-1)![0]).toMatchObject({ entity: "input_boolean.guests", entity_state: "on" });
+    expect(root.querySelector(".errors")).toBeNull();
+    const brightness = root.querySelector('input[data-key="brightness"]') as HTMLInputElement;
+    expect(brightness.placeholder).toBe("zone: follows the ambient light");
+    brightness.value = "40";
+    brightness.dispatchEvent(new Event("input"));
+    await el.updateComplete;
+    const block = root.querySelector(".what br-switch") as BrSwitch;
+    await block.updateComplete;
+    (block.shadowRoot!.querySelector("button") as HTMLButtonElement).click();
+    await el.updateComplete;
+    expect(events.at(-1)![0]).toMatchObject({ brightness: 40, block_on: true });
+    expect(text(root.querySelector(".summary")!)).toContain(
+      'input_boolean.guests is "on" · 19:00–23:30 · no automatic turn-on · brightness 40 %',
+    );
+  });
+
   it("turns the zone override on with a picker fallback", async () => {
     const { el, root, events } = await editor({ ctx, bands: [band()] });
     (root.querySelector(".band .toggle") as HTMLButtonElement).click();
@@ -329,7 +419,7 @@ describe("band editor", () => {
     expect((root.querySelector(".footer .btn") as HTMLButtonElement).disabled).toBe(true);
     const rows = root.querySelectorAll(".band");
     expect(rows[3].classList).toContain("error");
-    expect(rows[3].textContent).toContain("The bands are not valid.");
+    expect(rows[3].textContent).toContain("A rule is not valid");
   });
 });
 
@@ -345,7 +435,28 @@ describe("tile with an active band", () => {
     });
     const root = await mount(el);
     expect(text(root)).toContain(
-      "Fascia: Fascia 2 · accensione 20 s · attesa 30 s · presenze vicine: nessuna",
+      "Regola: Regola 2 · ritardo di accensione 20 s · attesa 30 s · presenza vicina: nessuna",
+    );
+  });
+
+  it("shows a rule's brightness and blocked turn-on", async () => {
+    const el = document.createElement("br-room-tile");
+    Object.assign(el, {
+      room: room({
+        effective: {
+          on_delay: 0,
+          empty_wait: 90,
+          zone_wait: 150,
+          zone_sensors: [],
+          brightness: 30,
+          block_on: true,
+        },
+      }),
+      ctx,
+    });
+    const root = await mount(el);
+    expect(text(root)).toContain(
+      "Rule: Sera · no automatic turn-on · brightness 30 % · delay 1 min 30 s",
     );
   });
 });

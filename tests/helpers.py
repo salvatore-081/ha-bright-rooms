@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.bright_rooms.const import (
     CONF_AREA,
+    CONF_BRIGHTNESS_MODE,
     CONF_ILLUMINANCE_SENSOR,
     CONF_LIGHTS,
     CONF_PRESENCE_SENSORS,
@@ -138,6 +139,8 @@ async def make(
                 unique_id=area.id,
                 data={
                     **ROOM_DEFAULTS,
+                    # The tests of the brightness curve predate `keep`.
+                    CONF_BRIGHTNESS_MODE: "ambient",
                     CONF_AREA: area.id,
                     CONF_PRESENCE_SENSORS: [PRESENCE],
                     CONF_ZONE_SENSORS: [ZONE],

@@ -26,6 +26,7 @@ from custom_components.bright_rooms.const import (
     CONF_SETTLE_SECONDS,
     SUBENTRY_ROOM,
 )
+from custom_components.bright_rooms.schema import SECTIONS
 
 from .helpers import (
     CEILING,
@@ -87,6 +88,7 @@ async def test_rooms_and_subscribe(
             "contribution": None,
             "samples": 0,
             "updated": None,
+            "last_rejection": None,
         },
         {
             "entity_id": STRIP,
@@ -97,6 +99,7 @@ async def test_rooms_and_subscribe(
             "contribution": None,
             "samples": 0,
             "updated": None,
+            "last_rejection": None,
         },
     ]
     assert room["sensor_entities"] == []
@@ -188,37 +191,9 @@ async def test_schema(
     res = await _call(client, type="bright_rooms/schema")
     result = res["result"]
     assert [f["name"] for f in result["schema"]] == [
-        "name",
-        "area",
-        "presence_sensors",
-        "passage_sensors",
-        "passage_wait",
-        "passage_close_ends",
-        "auto_neighbors",
-        "neighbor_zones",
-        "zone_sensors",
-        "lights",
-        "illuminance_sensor",
-        "auto_other_lights",
-        "other_lights",
-        "on_delay",
-        "only_when_dark",
-        "dark_below",
-        "bright_above",
-        "off_when_bright",
-        "on_when_dark",
-        "bright_minutes",
-        "min_off_seconds",
-        "brightness_min",
-        "brightness_dark_lux",
-        "brightness_full_lux",
-        "keep_manual",
-        "empty_wait",
-        "zone_wait",
-        "dim_percent",
-        "dim_wait",
-        "transition",
+        key for _, _, keys in SECTIONS for key in keys
     ]
+    assert len(result["schema"]) == 34
     fields = {f["name"]: f for f in result["schema"]}
     assert fields["lights"]["selector"]["entity"]["domain"] == ["light"]
     assert fields["empty_wait"]["selector"]["number"]["unit_of_measurement"] == "s"
@@ -563,7 +538,7 @@ def test_versions_match() -> None:
         (root / "custom_components/bright_rooms/manifest.json").read_text()
     )
     frontend = json.loads((root / "frontend/package.json").read_text())
-    assert manifest["version"] == frontend["version"] == "0.3.0"
+    assert manifest["version"] == frontend["version"] == "0.4.0"
 
 
 async def test_schedule_save_and_round_trip(
@@ -602,6 +577,10 @@ async def test_schedule_save_and_round_trip(
     await hass.async_block_till_done()
     (band,) = entry.subentries[room_id].data["schedule"]
     assert band == {
+        "entity": None,
+        "entity_state": None,
+        "brightness": None,
+        "block_on": None,
         "id": band["id"],
         "name": "Dinner",
         "start": "20:00",
@@ -620,6 +599,8 @@ async def test_schedule_save_and_round_trip(
     assert room["config"]["schedule"] == [band]
     assert room["active_band"] == band["id"]  # 20:10
     assert room["effective"] == {
+        "brightness": None,
+        "block_on": False,
         "on_delay": 0,
         "empty_wait": 300,
         "zone_wait": 150,
@@ -685,6 +666,10 @@ async def test_schedule_light_bands_saved(
     await hass.async_block_till_done()
     (saved,) = entry.subentries[room_id].data["schedule"]
     assert saved == {
+        "entity": None,
+        "entity_state": None,
+        "brightness": None,
+        "block_on": None,
         "id": saved["id"],
         "name": "Day",
         "start": None,

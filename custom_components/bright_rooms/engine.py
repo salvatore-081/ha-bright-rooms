@@ -54,10 +54,12 @@ from .ambient import (
     measure_group,
     must_hold,
     next_dark,
+    next_sun_dark,
     own_light,
     parse_lux,
 )
 from .const import (
+    BRIGHTNESS_AMBIENT,
     CONF_AREA,
     CONF_AUTO_NEIGHBORS,
     CONF_AUTO_OTHER_LIGHTS,
@@ -66,7 +68,10 @@ from .const import (
     CONF_BRIGHTNESS_DARK_LUX,
     CONF_BRIGHTNESS_FULL_LUX,
     CONF_BRIGHTNESS_MIN,
+    CONF_BRIGHTNESS_MODE,
     CONF_DARK_BELOW,
+    CONF_DARK_SOURCE,
+    CONF_DARK_ZONE,
     CONF_DIM_PERCENT,
     CONF_DIM_WAIT,
     CONF_EMPTY_WAIT,
@@ -82,7 +87,6 @@ from .const import (
     CONF_OFF_WHEN_BRIGHT,
     CONF_ON_DELAY,
     CONF_ON_WHEN_DARK,
-    CONF_ONLY_WHEN_DARK,
     CONF_OTHER_LIGHTS,
     CONF_PASSAGE_CLOSE_ENDS,
     CONF_PASSAGE_SENSORS,
@@ -90,10 +94,15 @@ from .const import (
     CONF_PRESENCE_SENSORS,
     CONF_SCHEDULE,
     CONF_SETTLE_SECONDS,
+    CONF_SUN_ELEVATION,
     CONF_TRANSITION,
+    CONF_TURN_ON,
     CONF_ZONE_SENSORS,
     CONF_ZONE_WAIT,
+    DARK_SENSOR,
+    DARK_SUN,
     DARK_WAIT_MARGIN,
+    DARK_ZONE,
     DIM_TRANSITION,
     DOMAIN,
     GOAL_ATTEMPTS,
@@ -104,6 +113,10 @@ from .const import (
     ROOM_DEFAULTS,
     STARTUP_GRACE,
     SUBENTRY_ROOM,
+    SUN_HYSTERESIS,
+    TURN_ON_ALWAYS,
+    TURN_ON_NEVER,
+    TURN_ON_WHEN_DARK,
     Action,
     Reason,
     Status,
@@ -115,6 +128,7 @@ from .store import BrightRoomsStore, Contribution
 _LOGGER = logging.getLogger(__name__)
 
 _BAD = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+SUN_ENTITY = "sun.sun"
 # Domains of the presence sensors' own settings shown in the panel.
 SENSOR_SETTING_DOMAINS = ("number", "select", "switch", "button")
 # A state that matches what Bright Rooms asked for, reported without its
@@ -159,7 +173,11 @@ class RoomConfig:
     other_lights: tuple[str, ...]
     auto_other_lights: bool
     on_delay: float
-    only_when_dark: bool
+    turn_on: str
+    brightness_mode: str
+    dark_source: str
+    dark_zone: str | None
+    sun_elevation: float
     dark_below: float
     bright_above: float
     off_when_bright: bool
@@ -176,10 +194,18 @@ class RoomConfig:
     transition: float
     schedule: tuple[Band, ...] = ()
 
+    @property
+    def only_when_dark(self) -> bool:
+        """Turning on depends on the dark state."""
+        return self.turn_on == TURN_ON_WHEN_DARK
+
     @classmethod
     def from_data(cls, data: dict[str, Any]) -> RoomConfig:
         """Read a room's subentry data."""
         d = {**ROOM_DEFAULTS, **data}
+        turn_on = data.get(CONF_TURN_ON)
+        if turn_on is None and "only_when_dark" in data:  # saved before 0.4.0
+            turn_on = TURN_ON_WHEN_DARK if data["only_when_dark"] else TURN_ON_ALWAYS
         return cls(
             area_id=d[CONF_AREA],
             presence_sensors=tuple(d.get(CONF_PRESENCE_SENSORS) or ()),
@@ -195,7 +221,11 @@ class RoomConfig:
             other_lights=tuple(d.get(CONF_OTHER_LIGHTS) or ()),
             auto_other_lights=bool(d[CONF_AUTO_OTHER_LIGHTS]),
             on_delay=float(d[CONF_ON_DELAY]),
-            only_when_dark=bool(d[CONF_ONLY_WHEN_DARK]),
+            turn_on=str(turn_on or ROOM_DEFAULTS[CONF_TURN_ON]),
+            brightness_mode=str(d[CONF_BRIGHTNESS_MODE]),
+            dark_source=str(d[CONF_DARK_SOURCE]),
+            dark_zone=d.get(CONF_DARK_ZONE) or None,
+            sun_elevation=float(d[CONF_SUN_ELEVATION]),
             dark_below=float(d[CONF_DARK_BELOW]),
             bright_above=float(d[CONF_BRIGHT_ABOVE]),
             off_when_bright=bool(d[CONF_OFF_WHEN_BRIGHT]),
@@ -269,6 +299,17 @@ class OffSequence:
 
 
 @dataclass(slots=True)
+class Calibration:
+    """Measuring every light of a zone on its own, on demand."""
+
+    lights: list[str]  # in order
+    restore: dict[str, int | None]  # lights on at the start -> brightness
+    index: int = 0
+    light: str | None = None  # being measured now
+    before: float | None = None
+
+
+@dataclass(slots=True)
 class Goal:
     """What the room's lights should be after Bright Rooms' last decision."""
 
@@ -337,6 +378,11 @@ class RoomEngine:
         self._passage_until: datetime | None = None
         # A light was turned on by someone else while the zone was not occupied.
         self._manual_on = False
+        # Measuring every light on demand, and the result of the last one.
+        self._cal: Calibration | None = None
+        self._cal_result: tuple[str, datetime] | None = None
+        # Why the last measurement of each light was discarded.
+        self._rejections: dict[str, str] = {}
         self._last_change: dict[str, datetime] = {}
         self._own_contexts: deque[str] = deque(maxlen=64)
         self._expect: dict[str, tuple[str, datetime]] = {}
@@ -364,8 +410,11 @@ class RoomEngine:
             *cfg.lights,
             *self._other_lights,
         }
-        if cfg.illuminance_sensor:
-            watched.add(cfg.illuminance_sensor)
+        if self._lux_sensor:
+            watched.add(self._lux_sensor)
+        if cfg.dark_source == DARK_SUN:
+            watched.add(SUN_ENTITY)
+        watched.update(self._rule_entities())
         self._unsub = async_track_state_change_event(
             self.hass, sorted(watched), self._on_state
         )
@@ -508,10 +557,19 @@ class RoomEngine:
             for e in (self._zone_sensors_now() if sensors is None else sensors)
         )
 
+    @property
+    def _lux_sensor(self) -> str | None:
+        """The illuminance sensor, when the zone's daylight comes from it."""
+        cfg = self.cfg
+        return cfg.illuminance_sensor if cfg.dark_source == DARK_SENSOR else None
+
+    def _rule_entities(self) -> set[str]:
+        return {b.entity for b in self.cfg.schedule if b.entity}
+
     def _raw(self) -> float | None:
-        if not self.cfg.illuminance_sensor:
+        if not self._lux_sensor:
             return None
-        state = self.hass.states.get(self.cfg.illuminance_sensor)
+        state = self.hass.states.get(self._lux_sensor)
         return parse_lux(state.state) if state is not None else None
 
     def dimmable(self, entity_id: str, state: State | None = None) -> bool:
@@ -564,9 +622,18 @@ class RoomEngine:
         elif entity_id in self._other_lights and _light_change(old, new):
             self._last_change[entity_id] = now
             self._drop_measurement(Rejection.OTHER_LIGHT_CHANGED)
-        if entity_id == cfg.illuminance_sensor:
+            if self._cal is not None and _light_change(old, new) in (
+                "switch",
+                "brightness",
+            ):
+                self._cal_finish("stopped", restore=False)
+        if entity_id == self._lux_sensor:
             self.raw_lux = parse_lux(new.state) if new is not None else None
             self._update_ambient(now)
+        if entity_id == SUN_ENTITY and cfg.dark_source == DARK_SUN:
+            self._update_ambient(now)
+        if entity_id in self._rule_entities():
+            self.zone_occupied = self._zone()
         if entity_id in cfg.presence_sensors:
             self._on_presence(now)
         if entity_id in cfg.passage_sensors:
@@ -588,6 +655,7 @@ class RoomEngine:
         goal = self._goal
         if (
             not self.enabled
+            or self._cal is not None
             or self.occupied is not False
             or self._seq is not None
             or self._pending_on
@@ -614,6 +682,13 @@ class RoomEngine:
             return
         prior = self._last_change.get(entity_id)
         self._last_change[entity_id] = now
+        if self._cal is not None:
+            if kind in ("switch", "brightness") and not self._is_ours(
+                entity_id, new, context, now
+            ):
+                self._cal_finish("stopped", restore=False)
+            elif kind != "unavailable":
+                return  # our own steps: no learning, goals or sequences
         if kind == "switch" and old is not None and new is not None:
             self._measure_switch(entity_id, old, new, context, prior, now)
         elif self._measurement is not None:
@@ -632,9 +707,21 @@ class RoomEngine:
         ):
             if new is not None and new.state == STATE_OFF and self.occupied is True:
                 self._off_by_someone_else = True
-            if new is not None and new.state == STATE_ON and self.occupied is not True:
+            if (
+                kind == "switch"
+                and new is not None
+                and new.state == STATE_ON
+                and self.occupied is not True
+            ):
                 self._manual_on = True
-            self._changed_by_someone_else(now)
+            # Another integration adjusting the level during the empty wait does
+            # not stop the turn-off; during the warning someone wants light.
+            if not (
+                kind == "brightness"
+                and self._seq is not None
+                and self._seq.phase != "dimmed"
+            ):
+                self._changed_by_someone_else(now)
         if not self._lights_on():
             self._manual_on = False
             if self._seq is not None:
@@ -790,6 +877,8 @@ class RoomEngine:
     def _on_arrival(self, now: datetime) -> None:
         self._off_by_someone_else = False
         self._manual_on = False
+        if self._cal is not None:
+            return
         r = self._reentry
         if r is not None and self.enabled and now <= r.until:
             if r.in_flight:
@@ -819,8 +908,14 @@ class RoomEngine:
 
         Held after a light change with no earlier value, a light that is on
         with an unknown contribution, or unavailable. Without a reading the
-        room simply counts as dark.
+        room simply counts as dark. A zone that takes its daylight from
+        another is undecided when that one is; the sun is never undecided.
         """
+        if self.cfg.dark_source == DARK_ZONE:
+            other = self._dark_target()
+            return other is not None and other.dark_undecided
+        if self.cfg.dark_source == DARK_SUN:
+            return False
         return self.raw_lux is not None and self.ambient is None
 
     def _on_became_dark(self) -> None:
@@ -832,6 +927,7 @@ class RoomEngine:
         cfg = self.cfg
         if (
             not (self.enabled and cfg.on_when_dark and cfg.only_when_dark)
+            or self._turn_on_blocked()
             or self.occupied is not True
             or self._pending_on
             or self._seq is not None
@@ -854,6 +950,10 @@ class RoomEngine:
         now = dt_util.utcnow()
         self._pending_on = False
         if not self.enabled or self.occupied is not True:
+            return
+        if self._turn_on_blocked():
+            if reason is None and self.cfg.turn_on != TURN_ON_NEVER:
+                self._record(Action.SKIPPED_ON, Reason.BLOCKED, now)
             return
         states = {e: self.hass.states.get(e) for e in self.cfg.lights}
         available = [e for e, s in states.items() if _available(s)]
@@ -894,6 +994,14 @@ class RoomEngine:
             return
         self._turn_on(available, now, reason)
 
+    def _turn_on_blocked(self) -> bool:
+        """No automatic turn-on: `turn_on` never, a rule, or measuring."""
+        return (
+            self.cfg.turn_on == TURN_ON_NEVER
+            or self._cal is not None
+            or bool(self.effective()["block_on"])
+        )
+
     def _presence_reason(self) -> Reason:
         return (
             Reason.PRESENCE_DARK if self.cfg.only_when_dark else Reason.PRESENCE_ALWAYS
@@ -911,6 +1019,8 @@ class RoomEngine:
     def _on_leave(self, now: datetime) -> None:
         self._cancel_pending_on()
         self._manual_on = False
+        if self._cal is not None:
+            return
         if self._reentry is not None:
             self._reentry.arrived = False  # gone again before the lights went off
         if not self.enabled or not self._lights_on():
@@ -1045,7 +1155,12 @@ class RoomEngine:
     @callback
     def _bright_off(self) -> None:
         self._bright_deadline = None
-        if not self.enabled or not self.cfg.off_when_bright or self.dark is not False:
+        if (
+            not self.enabled
+            or self._cal is not None
+            or not self.cfg.off_when_bright
+            or self.dark is not False
+        ):
             return
         self._cancel_pending_on()
         self._end_sequence()
@@ -1063,22 +1178,56 @@ class RoomEngine:
 
         self._schedule("hold", settle, release)
 
+    def _dark_target(self) -> RoomEngine | None:
+        """The zone this one takes its daylight from (`dark_source` zone)."""
+        if self.cfg.dark_source != DARK_ZONE or not self.cfg.dark_zone:
+            return None
+        other = self.parent.rooms.get(self.cfg.dark_zone)
+        if other is None or other is self or other.cfg.dark_source == DARK_ZONE:
+            return None
+        return other
+
+    def _sun_elevation(self) -> float | None:
+        state = self.hass.states.get(SUN_ENTITY)
+        if not _available(state):
+            return None
+        try:
+            return float(state.attributes["elevation"])  # type: ignore[union-attr]
+        except KeyError, TypeError, ValueError:
+            return None
+
     def _update_ambient(self, now: datetime, initial: bool = False) -> None:
-        readings = [self._reading(e) for e in self.cfg.lights]
-        holding = self._hold_until is not None and now < self._hold_until
-        if self.raw_lux is None:
-            self.ambient, self.held = None, False
-        elif holding or must_hold(readings):
-            self.held = True
-        else:
-            self.ambient = ambient_light(self.raw_lux, own_light(readings))
-            self.held = False
+        cfg = self.cfg
+        before = (self.ambient, self.held, self.dark)
         previous = self.dark
-        self.dark = next_dark(
-            previous, self.ambient, self.cfg.dark_below, self.cfg.bright_above
-        )
+        if cfg.dark_source == DARK_ZONE:
+            other = self._dark_target()
+            self.raw_lux = None
+            self.ambient = other.ambient if other else None
+            self.held = other.held if other else False
+            self.dark = other.dark if other else None
+        elif cfg.dark_source == DARK_SUN:
+            self.raw_lux, self.ambient, self.held = None, None, False
+            self.dark = next_sun_dark(
+                previous, self._sun_elevation(), cfg.sun_elevation, SUN_HYSTERESIS
+            )
+        else:
+            readings = [self._reading(e) for e in cfg.lights]
+            holding = self._hold_until is not None and now < self._hold_until
+            if self.raw_lux is None:
+                self.ambient, self.held = None, False
+            elif holding or must_hold(readings):
+                self.held = True
+            else:
+                self.ambient = ambient_light(self.raw_lux, own_light(readings))
+                self.held = False
+            self.dark = next_dark(
+                previous, self.ambient, cfg.dark_below, cfg.bright_above
+            )
         if initial:
             return
+        if (self.ambient, self.held, self.dark) != before:
+            self.parent.daylight_changed(self)
         if previous is True and self.dark is False:
             if self.enabled and self.cfg.off_when_bright:
                 self._bright_deadline = now + timedelta(minutes=self.cfg.bright_minutes)
@@ -1140,7 +1289,7 @@ class RoomEngine:
             self._drop_measurement(
                 None if entity_id in m.members else Rejection.OTHER_LIGHT_CHANGED
             )
-        if not self.cfg.illuminance_sensor or not self._may_measure(old, prior, now):
+        if not self._lux_sensor or not self._may_measure(old, prior, now):
             return
         quiet_since = now - timedelta(seconds=LEARN_QUIET_BEFORE)
         if any(
@@ -1154,6 +1303,7 @@ class RoomEngine:
                 entity_id,
                 Rejection.OTHER_LIGHT_CHANGED,
             )
+            self._rejections[entity_id] = Rejection.OTHER_LIGHT_CHANGED.value
             return
         self._measurement = Measurement(
             turned_on=turned_on,
@@ -1176,6 +1326,8 @@ class RoomEngine:
         self._cancel("measure")
         if m is not None and why is not None:
             _LOGGER.debug("%s: %s not measured: %s", self.title, list(m.members), why)
+            for entity_id in m.members:
+                self._rejections[entity_id] = why.value
 
     @callback
     def _finish_measurement(self) -> None:
@@ -1201,11 +1353,14 @@ class RoomEngine:
         )
         if isinstance(result, Rejection):
             _LOGGER.debug("%s: %s not measured: %s", self.title, lights, result)
+            for entity_id in lights:
+                self._rejections[entity_id] = result.value
             return
         now = dt_util.utcnow()
         for entity_id, c, value in zip(lights, current, result, strict=True):
             if value is None:
                 continue
+            self._rejections.pop(entity_id, None)
             _LOGGER.debug(
                 "%s: %s contribution %s -> %s", self.title, entity_id, c.value, value
             )
@@ -1330,8 +1485,22 @@ class RoomEngine:
     def active_band(self, now: datetime | None = None) -> Band | None:
         """The room's band active now, if any."""
         return active_band(
-            self.cfg.schedule, dt_util.as_local(now or dt_util.utcnow()), self.dark_of
+            self.cfg.schedule,
+            dt_util.as_local(now or dt_util.utcnow()),
+            self.dark_of,
+            self._state_of,
         )
+
+    def _state_of(self, entity_id: str) -> str | None:
+        state = self.hass.states.get(entity_id)
+        return state.state if state is not None else None
+
+    def active_band_label(self) -> str | None:
+        """The active rule's name, else its position (#1, #2…)."""
+        band = self.active_band()
+        if band is None:
+            return None
+        return band.name or f"#{self.cfg.schedule.index(band) + 1}"
 
     def effective(self, now: datetime | None = None) -> dict[str, Any]:
         """Settings that apply now: the room's, or the active band's overrides."""
@@ -1341,10 +1510,13 @@ class RoomEngine:
             "empty_wait": int(cfg.empty_wait),
             "zone_wait": int(cfg.zone_wait),
             "zone_sensors": list(self.neighbors()["effective"]),
+            "brightness": None,
+            "block_on": False,
         }
         band = self.active_band(now)
         if band is not None:
-            for key in ("on_delay", "empty_wait", "zone_wait"):
+            values["block_on"] = band.block_on
+            for key in ("on_delay", "empty_wait", "zone_wait", "brightness"):
                 if (value := getattr(band, key)) is not None:
                     values[key] = value
             if band.zone_sensors is not None:
@@ -1395,15 +1567,12 @@ class RoomEngine:
                     {ATTR_BRIGHTNESS: goal.brightness[entity_id]},
                     failed,
                 )
+            pct = self._turn_on_pct()
+            if pct is None:  # keep: the lamp's own level
+                plain, dimmable = plain + dimmable, []
             if plain:
                 self._call(SERVICE_TURN_ON, plain, {}, failed)
             if dimmable:
-                pct = brightness_pct(
-                    self.ambient,
-                    cfg.brightness_min,
-                    cfg.brightness_dark_lux,
-                    cfg.brightness_full_lux,
-                )
                 self._call(
                     SERVICE_TURN_ON, dimmable, {ATTR_BRIGHTNESS_PCT: pct}, failed
                 )
@@ -1414,6 +1583,21 @@ class RoomEngine:
                 data = {ATTR_TRANSITION: cfg.transition} if cfg.transition else {}
                 self._call(SERVICE_TURN_OFF, dimmable, data, failed)
         self._schedule("goal", GOAL_RETRY_SECONDS, self._goal_retry)
+
+    def _turn_on_pct(self) -> int | None:
+        """Brightness of an automatic turn-on: the rule's, the curve, or none."""
+        rule = self.effective()["brightness"]
+        if rule is not None:
+            return int(rule)
+        cfg = self.cfg
+        if cfg.brightness_mode != BRIGHTNESS_AMBIENT:
+            return None
+        return brightness_pct(
+            self.ambient,
+            cfg.brightness_min,
+            cfg.brightness_dark_lux,
+            cfg.brightness_full_lux,
+        )
 
     def _goal_reached(self, goal: Goal) -> bool:
         return all(
@@ -1508,6 +1692,7 @@ class RoomEngine:
         cfg = self.cfg
         if (
             self.occupied is not True
+            or self._turn_on_blocked()
             or self._off_by_someone_else
             or self._pending_on
             or self._seq is not None
@@ -1541,6 +1726,8 @@ class RoomEngine:
             return
         self.enabled = enabled
         if not enabled:
+            if self._cal is not None:
+                self._cal_finish("stopped", restore=False)
             self._clear_goal()
             self._reentry = None
             self._cancel_pending_on()
@@ -1549,6 +1736,130 @@ class RoomEngine:
             self._cancel("bright")
         self.parent.store.set_enabled(self.subentry_id, enabled)
         self.parent.notify(self)
+
+    # -------------------------------------------------------------- measuring
+
+    def start_measure(self) -> str | None:
+        """Measure every light on its own; an error code, or None when started."""
+        if not self._lux_sensor:
+            return "not_supported"
+        if self._cal is not None:
+            return "busy"
+        self._cancel_pending_on()
+        self._end_sequence()
+        self._clear_goal()
+        self._reentry = None
+        self._drop_measurement(None)
+        self._bright_deadline = None
+        self._cancel("bright")
+        restore: dict[str, int | None] = {}
+        for entity_id in self._lights_on():
+            state = self.hass.states.get(entity_id)
+            brightness = state.attributes.get(ATTR_BRIGHTNESS) if state else None
+            restore[entity_id] = (
+                int(brightness) if brightness and self.dimmable(entity_id) else None
+            )
+        self._cal = Calibration(list(self.cfg.lights), restore)
+        if restore:
+            self._call(SERVICE_TURN_OFF, list(restore), {})
+        self._schedule("cal", self._settle, self._cal_before)
+        self.parent.notify(self)
+        return None
+
+    def stop_measure(self) -> None:
+        """Stop measuring; the lights stay as they are."""
+        if self._cal is not None:
+            self._cal_finish("stopped", restore=False)
+            self.parent.notify(self)
+
+    @property
+    def _settle(self) -> float:
+        return float(self.parent.settings[CONF_SETTLE_SECONDS])
+
+    @callback
+    def _cal_before(self) -> None:
+        """Next light: read the sensor with everything off, then turn it on."""
+        cal = self._cal
+        if cal is None:
+            return
+        while cal.index < len(cal.lights) and not _available(
+            self.hass.states.get(cal.lights[cal.index])
+        ):
+            cal.index += 1  # unavailable: not measured
+        if cal.index >= len(cal.lights):
+            self._cal_finish("done", restore=True)
+            return
+        raw = self._raw()
+        if raw is None:
+            self._cal_finish("no_reading", restore=True)
+            return
+        if raw > float(self.parent.settings[CONF_LEARN_AMBIENT_MAX]):
+            self._cal_finish("too_bright", restore=True)
+            return
+        light = cal.light = cal.lights[cal.index]
+        cal.before = raw
+        data = {ATTR_BRIGHTNESS: 255} if self.dimmable(light) else {}
+        self._call(SERVICE_TURN_ON, [light], data)
+        self._schedule("cal", self._settle, self._cal_after)
+
+    @callback
+    def _cal_after(self) -> None:
+        """Read the sensor with the light on, store it, turn the light off."""
+        cal = self._cal
+        if cal is None or cal.light is None or cal.before is None:
+            return
+        raw = self._raw()
+        if raw is None:
+            self._cal_finish("no_reading", restore=True)
+            return
+        light = cal.light
+        value = round(max(0.0, raw - cal.before))
+        samples = self.contribution(light).samples
+        self.parent.store.set_contribution(
+            self.subentry_id,
+            light,
+            Contribution(value, samples + 1, _iso(dt_util.utcnow())),
+        )
+        self._rejections.pop(light, None)
+        self._call(SERVICE_TURN_OFF, [light], {})
+        cal.index += 1
+        cal.light = cal.before = None
+        self._schedule("cal", self._settle, self._cal_before)
+
+    def _cal_finish(self, result: str, restore: bool) -> None:
+        cal, self._cal = self._cal, None
+        self._cancel("cal")
+        now = dt_util.utcnow()
+        self._cal_result = (result, now)
+        if cal is None:
+            return
+        if cal.light is not None and restore:
+            self._call(SERVICE_TURN_OFF, [cal.light], {})
+        if restore:
+            for entity_id, brightness in cal.restore.items():
+                data = {ATTR_BRIGHTNESS: brightness} if brightness else {}
+                self._call(SERVICE_TURN_ON, [entity_id], data)
+        self._update_ambient(now)
+
+    def measure_snapshot(self) -> dict[str, Any]:
+        """Progress and result of measuring the lights, for the panel."""
+        cal, result = self._cal, self._cal_result
+        return {
+            "running": cal is not None,
+            "light": cal.light if cal else None,
+            "result": result[0] if result else None,
+            "at": _iso(result[1]) if result else None,
+        }
+
+    def blocked_by(self) -> list[str]:
+        """Lights on with an unknown contribution: they hold the ambient light."""
+        if not self._lux_sensor:
+            return []
+        return [
+            e
+            for e in self.cfg.lights
+            if (r := self._reading(e)).available and r.on and r.contribution is None
+        ]
 
     def contribution_changed(self) -> None:
         """A contribution was set by hand."""
@@ -1624,6 +1935,7 @@ class RoomEngine:
                     "contribution": contribution.value,
                     "samples": contribution.samples,
                     "updated": contribution.updated,
+                    "last_rejection": self._rejections.get(entity_id),
                 }
             )
         return {
@@ -1649,6 +1961,8 @@ class RoomEngine:
             "sensor_entities": self.sensor_entities(),
             "neighbors": self.neighbors(),
             "other_lights": self.other_lights(),
+            "measure": self.measure_snapshot(),
+            "blocked_by": self.blocked_by(),
         }
 
 
@@ -1701,6 +2015,11 @@ class BrightRoomsEngine:
         for room_id, room in self.rooms.items():
             room.enabled = self.store.enabled(room_id)
             room.start()
+        # Zones that take their daylight from another, started before it.
+        now = dt_util.utcnow()
+        for room in self.rooms.values():
+            if room._dark_target() is not None:
+                room._update_ambient(now, initial=True)
         self.running = True
         async_dispatcher_send(self.hass, self.signal)
 
@@ -1716,6 +2035,15 @@ class BrightRoomsEngine:
         """A room changed: entities and panel subscriptions update."""
         async_dispatcher_send(self.hass, room_signal(room.subentry_id))
         async_dispatcher_send(self.hass, self.signal)
+
+    @callback
+    def daylight_changed(self, room: RoomEngine) -> None:
+        """Zones that take their daylight from this one follow it at once."""
+        now = dt_util.utcnow()
+        for other in self.rooms.values():
+            if other is not room and other._dark_target() is room:
+                other._update_ambient(now)
+                self.notify(other)
 
     @callback
     def dark_changed(self, room: RoomEngine) -> None:

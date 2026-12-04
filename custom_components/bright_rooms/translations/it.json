@@ -6,7 +6,7 @@
     "step": {
       "user": {
         "title": "Bright Rooms",
-        "description": "Bright Rooms accende e spegne le luci di ogni zona luce in base ai sensori di presenza e alla luce del giorno. Dopo questo passo aggiungi le zone luce dalla pagina dell'integrazione o dal pannello Bright Rooms."
+        "description": "Bright Rooms accende e spegne le luci di ogni zona luce in base ai sensori di presenza e alla luce ambiente. Dopo questo passo aggiungi le zone luce dalla pagina dell'integrazione o dal pannello Bright Rooms."
       }
     }
   },
@@ -14,17 +14,18 @@
     "step": {
       "init": {
         "title": "Impostazioni",
-        "description": "Come si calcola la luce ambiente e come si impara l'apporto di ogni luce.",
+        "description": "Come si calcola la luce ambiente e come si impara il contributo di ogni luce. Valgono per tutte le zone luce.",
         "data": {
-          "settle_seconds": "Tempo di assestamento dopo un cambio delle luci",
+          "settle_seconds": "Tempo di assestamento",
           "learn_ambient_max": "Impara solo con luce ambiente fino a",
           "learn_min_previous": "Impara solo se la luce era ferma da",
           "learn_weight": "Peso di una nuova misura"
         },
         "data_description": {
-          "settle_seconds": "Dopo un cambio delle luci di una zona la luce ambiente resta ferma per questo tempo: i sensori di luminosità aggiornano in ritardo e alcune lampade si accendono piano. È anche il tempo fra le due letture di una misura.",
-          "learn_ambient_max": "Gli apporti si misurano solo con poca luce naturale, quando il salto del sensore è netto.",
-          "learn_weight": "Una nuova misura sposta il valore imparato di questa parte (0,2 = 20 %)."
+          "settle_seconds": "Dopo che una luce di una zona cambia, la luce ambiente resta ferma per questo tempo: i sensori di illuminamento aggiornano in ritardo e alcune lampade impiegano un po' a raggiungere la piena luminosità. È anche l'attesa tra le due letture di una misura.",
+          "learn_ambient_max": "I contributi si imparano solo con poca luce del giorno, quando il salto del sensore è netto. Anche la misura delle luci si ferma sopra questo valore.",
+          "learn_min_previous": "Una luce cambiata di nuovo prima di questo tempo non viene misurata: il sensore potrebbe non essersi ancora aggiornato.",
+          "learn_weight": "Quanto una nuova misura sposta il valore imparato, da 0 a 1 (0,2 = 20 %)."
         }
       }
     }
@@ -39,140 +40,316 @@
         "reconfigure_successful": "Zona luce aggiornata."
       },
       "error": {
-        "name_taken": "C'è già una zona luce con questo nome.",
-        "no_presence": "Scegli almeno un sensore di presenza o di passaggio.",
+        "name_taken": "Un'altra zona luce ha già questo nome.",
+        "no_presence": "Scegli almeno un sensore di presenza o un sensore di porte e finestre.",
         "no_lights": "Scegli almeno una luce.",
-        "bright_not_above_dark": "Deve essere più alta della soglia del buio.",
-        "brightness_lux_order": "Deve essere più alta del valore della luminosità minima.",
-        "light_in_other_room": "Una di queste luci è già in un'altra zona luce.",
-        "schedule_invalid": "Una fascia non è valida: controlla orari o condizione di luce, giorni e valori (almeno uno).",
+        "bright_not_above_dark": "Deve essere più alto di \"Buio sotto\".",
+        "brightness_lux_order": "Deve essere più alto di \"Luminosità minima fino a\".",
+        "light_in_other_room": "Una di queste luci appartiene già a un'altra zona luce.",
+        "schedule_invalid": "Una regola non è valida: controlla le condizioni (orario, giorni, luce, entità) e le modifiche (almeno una).",
         "neighbor_invalid": "Scegli zone esistenti, diverse da questa.",
-        "passage_is_presence": "Un sensore non può essere sia di presenza sia di passaggio."
+        "passage_is_presence": "Un sensore non può essere sia di presenza sia di porte e finestre.",
+        "dark_zone_invalid": "Scegli un'altra zona che prenda buio e chiaro dal proprio sensore o dal sole."
       },
       "step": {
         "user": {
           "title": "Aggiungi zona luce",
-          "data": {
-            "name": "Nome",
-            "area": "Stanza (area)",
-            "presence_sensors": "Sensori di presenza",
-            "passage_sensors": "Sensori di passaggio (porte e finestre)",
-            "passage_wait": "Presenza dopo un'apertura",
-            "passage_close_ends": "La chiusura termina la presenza",
-            "auto_neighbors": "Le altre zone della stessa stanza contano come presenze vicine",
-            "neighbor_zones": "Zone vicine",
-            "zone_sensors": "Presenze vicine",
-            "lights": "Luci",
-            "illuminance_sensor": "Sensore di luminosità",
-            "auto_other_lights": "Le luci delle altre zone di questa stanza",
-            "other_lights": "Altre luci",
-            "on_delay": "Presenza prima di accendere",
-            "only_when_dark": "Accendi solo con il buio",
-            "dark_below": "Buio sotto",
-            "bright_above": "Luce sopra",
-            "off_when_bright": "Spegni quando fa giorno",
-            "on_when_dark": "Accendi quando diventa buio",
-            "bright_minutes": "Luce per almeno",
-            "min_off_seconds": "Tempo minimo fra due cambi",
-            "brightness_min": "Luminosità al buio",
-            "brightness_dark_lux": "Luminosità minima fino a",
-            "brightness_full_lux": "Luminosità piena da",
-            "keep_manual": "Le luci accese a mano restano accese",
-            "empty_wait": "Attesa con la zona vuota",
-            "zone_wait": "Attesa massima in più con le aree vicine occupate",
-            "dim_percent": "Abbassa al",
-            "dim_wait": "Abbassate per",
-            "transition": "Transizione allo spegnimento"
-          },
-          "data_description": {
-            "name": "Compare nel pannello e sul dispositivo della zona, per esempio \"Piano cottura\" o \"Tavolo\".",
-            "area": "La stanza a cui appartiene la zona: le sue zone condividono l'interruttore Automatico della stanza e, di norma, contano come presenze vicine l'una dell'altra.",
-            "presence_sensors": "La zona è occupata finché almeno uno è acceso.",
-            "passage_sensors": "Un'apertura accende subito e conta come presenza per il tempo seguente; una porta che resta aperta non tiene accese le luci. Non contano come presenze vicine per le altre zone.",
-            "passage_wait": "Quanto conta come presenza un'apertura. Una nuova apertura ricomincia il conteggio.",
-            "passage_close_ends": "Per una porta che si chiude uscendo (box, ripostiglio): alla chiusura la zona è vuota e le luci si spengono dopo l'attesa, anche quelle accese a mano. Spento, per una porta che si chiude dopo essere usciti (terrazzo): la presenza continua fino alla fine del tempo.",
-            "zone_sensors": "Altri sensori di presenza che contano come presenze vicine. Se uno di questi rileva qualcuno, lo spegnimento aspetta di più: spesso ci si sposta lì vicino e si torna.",
-            "lights": "Le luci comandate da Bright Rooms. Una luce può stare in una sola zona.",
-            "illuminance_sensor": "Facoltativo. Senza, la zona è sempre considerata al buio e le luci dimmerabili si accendono al massimo.",
-            "other_lights": "Luci di altre stanze o non gestite da Bright Rooms viste dal sensore: se una cambia durante una misura, la misura viene scartata.",
-            "on_delay": "Per quanto tempo deve esserci qualcuno, senza interruzioni, prima di accendere.",
-            "only_when_dark": "La luce ambiente si misura senza le luci della zona.",
-            "bright_above": "Deve essere più alta della soglia del buio: nel mezzo la zona resta com'era.",
-            "off_when_bright": "Anche con qualcuno nella zona, ma solo nel passaggio dal buio alla luce: una luce accesa a mano quando c'è già luce resta accesa.",
-            "on_when_dark": "Se passa dalla luce al buio con qualcuno nella zona e tutte le luci spente, le luci si accendono come se fosse appena entrato. Solo in quel momento: le luci spente a mano quando è già buio restano spente. Vale solo con \"Accendi solo con il buio\".",
-            "min_off_seconds": "Per le lampade che cambiano tonalità se spente e riaccese in fretta.",
-            "brightness_min": "Luci dimmerabili: luminosità con la luce ambiente fino al valore seguente; 100 % dal valore della luminosità piena, in proporzione nel mezzo.",
-            "keep_manual": "Una luce accesa a mano a zona vuota non viene spenta dall'attesa della zona vuota: si spegne alla prossima uscita (una presenza che finisce o una chiusura) o con la luce del giorno.",
-            "empty_wait": "Con la zona e le presenze vicine vuote, prima di abbassare o spegnere.",
-            "dim_percent": "Prima di spegnere, le luci dimmerabili si abbassano a questa parte della loro luminosità come avviso (100 % = nessun avviso). Se qualcuno torna, riprendono la luminosità di prima.",
-            "transition": "Solo luci dimmerabili.",
-            "auto_neighbors": "I loro sensori di presenza fanno aspettare di più prima di spegnere, come presenze vicine.",
-            "neighbor_zones": "Zone di qualsiasi stanza i cui sensori di presenza contano anch'essi come presenze vicine (una cucina aperta sul soggiorno).",
-            "auto_other_lights": "Servono solo per misurare l'apporto delle lampade: se una cambia durante una misura, la misura viene scartata."
-          },
-          "description": "Una zona luce è un gruppo di luci comandato dai suoi sensori di presenza. Le zone si raggruppano in stanze secondo l'area: le zone della stessa area contano come presenze vicine l'una dell'altra. L'apporto di ogni luce si impara da solo, oppure si imposta nel pannello Bright Rooms."
+          "description": "Bright Rooms accende le luci della zona quando arriva qualcuno, le spegne quando non resta nessuno e impara quanto aggiunge ogni luce al sensore di illuminamento. Le regole (nel pannello Bright Rooms) cambiano alcune impostazioni in certi orari o condizioni.",
+          "sections": {
+            "zone": {
+              "name": "Zona luce",
+              "description": "Una zona luce è un gruppo di luci comandate dai propri sensori di presenza. Un'area può avere più zone, come la scrivania e il divano di un soggiorno open space. Bright Rooms accende e spegne solo le luci scelte qui.",
+              "data": {
+                "name": "Nome",
+                "area": "Area",
+                "lights": "Luci"
+              },
+              "data_description": {
+                "name": "Compare nel pannello e sul dispositivo della zona. Per esempio \"Soggiorno\", oppure \"Scrivania\" e \"Divano\" quando un'area ha più zone.",
+                "area": "L'area di Home Assistant della zona. Le zone della stessa area condividono il suo interruttore Automatico (tutte le zone) e, se non lo cambi, contano come presenza vicina l'una per l'altra.",
+                "lights": "Le luci che Bright Rooms accende e spegne. Una luce può appartenere a una sola zona."
+              }
+            },
+            "presence": {
+              "name": "Presenza",
+              "description": "I sensori che dicono quando qualcuno è nella zona.",
+              "data": {
+                "presence_sensors": "Sensori di presenza",
+                "on_delay": "Ritardo di accensione"
+              },
+              "data_description": {
+                "presence_sensors": "Sensori di movimento, di occupazione o di presenza. La zona è occupata finché almeno uno è acceso. Una zona ha bisogno di almeno un sensore di presenza o di un sensore di porte e finestre.",
+                "on_delay": "Per quanto tempo una presenza deve essere rilevata senza interruzioni prima che le luci si accendano. Con 0 si accendono subito."
+              }
+            },
+            "doors": {
+              "name": "Porte e finestre",
+              "description": "Per i posti dove aprire una porta vuol dire che qualcuno sta entrando, come un bagno, una cabina armadio o un balcone.",
+              "data": {
+                "passage_sensors": "Sensori di porte e finestre",
+                "passage_wait": "Durata della presenza dopo un'apertura",
+                "passage_close_ends": "Alla chiusura la zona è vuota"
+              },
+              "data_description": {
+                "passage_sensors": "Un'apertura accende subito le luci e conta come presenza per il tempo qui sotto. Una porta lasciata aperta non tiene accese le luci. Funzionano anche senza sensori di presenza e non contano mai come presenza vicina per le altre zone.",
+                "passage_wait": "Per quanto tempo un'apertura conta come presenza. Una nuova apertura la fa ripartire.",
+                "passage_close_ends": "Attivo per i posti da cui si esce chiudendo la porta, come una cabina armadio o una dispensa: le luci si spengono dopo l'attesa, anche quelle accese a mano. Disattivo quando la porta si chiude con qualcuno dentro, come in un bagno o su un balcone: la presenza dura allora tutto il tempo. Se si resta dentro a porta chiusa, aggiungi un sensore di presenza."
+              }
+            },
+            "nearby": {
+              "name": "Presenza vicina",
+              "description": "Finché qualcuno è rilevato vicino, le luci attendono di più prima di spegnersi: spesso ci si sposta nella zona accanto e si torna.",
+              "data": {
+                "auto_neighbors": "Le altre zone di quest'area contano come vicine",
+                "neighbor_zones": "Zone vicine di altre aree",
+                "zone_sensors": "Altri sensori vicini",
+                "zone_wait": "Attesa massima in più per la presenza vicina"
+              },
+              "data_description": {
+                "auto_neighbors": "I loro sensori di presenza fanno attendere più a lungo lo spegnimento delle luci di questa zona: ci si sposta spesso tra le zone di un'area.",
+                "neighbor_zones": "Zone di altre aree i cui sensori di presenza contano anch'essi come presenza vicina, per esempio la cucina di un open space con il soggiorno.",
+                "zone_sensors": "Altri sensori di presenza che contano come presenza vicina, come quello di un corridoio. Finché uno di loro è acceso, lo spegnimento attende di più.",
+                "zone_wait": "Finché qualcuno è rilevato vicino, le luci attendono al massimo questo tempo in più prima di spegnersi. Dopo, la presenza vicina non le trattiene più."
+              }
+            },
+            "daylight": {
+              "name": "Accensione, buio e chiaro",
+              "description": "La luce ambiente è la lettura del sensore di illuminamento meno quanto aggiungono le lampade della zona, così una lampada non viene mai scambiata per luce del giorno.",
+              "data": {
+                "turn_on": "Accensione automatica",
+                "on_when_dark": "Accendi anche quando fa buio",
+                "dark_source": "Buio e chiaro da",
+                "illuminance_sensor": "Sensore di illuminamento",
+                "dark_zone": "Zona luce",
+                "sun_elevation": "Buio sotto l'altezza del sole",
+                "dark_below": "Buio sotto",
+                "bright_above": "Chiaro sopra",
+                "off_when_bright": "Spegni quando fa chiaro",
+                "bright_minutes": "Spegni dopo chiaro per"
+              },
+              "data_description": {
+                "turn_on": "Quando è buio: le luci si accendono quando arriva qualcuno ed è buio. A ogni arrivo: qualunque sia la luce. Mai: le luci si accendono a mano (interruttore, app, voce o un'altra automazione) e Bright Rooms le spegne soltanto.",
+                "on_when_dark": "Con qualcuno già nella zona e tutte le luci spente, le luci si accendono quando fa buio. Solo in quel momento: le luci spente a mano quando è già buio restano spente.",
+                "dark_source": "Il sensore di illuminamento della zona: la luce ambiente si misura senza le lampade della zona. Un'altra zona luce: per una zona senza sensore accanto a una che lo ha. L'altezza del sole: per una zona senza sensore, come un corridoio o un balcone.",
+                "illuminance_sensor": "Mettilo dove arriva la luce delle lampade della zona: Bright Rooms impara quanto aggiunge ciascuna e lo sottrae. Senza, la zona conta sempre come buia.",
+                "dark_zone": "La zona di cui questa zona usa la luce ambiente e lo stato di buio. Deve prendere buio e chiaro dal proprio sensore o dal sole.",
+                "sun_elevation": "Buio quando il sole è più basso di così, chiaro quando è più alto di 1°. 0° è l'orizzonte; i valori negativi sono dopo il tramonto.",
+                "dark_below": "La zona diventa buia quando la luce ambiente scende sotto questo valore.",
+                "bright_above": "La zona diventa chiara quando la luce ambiente sale sopra questo valore. Deve essere più alto di \"Buio sotto\": nel mezzo la zona resta com'è, così una nuvola di passaggio non accende né spegne le luci.",
+                "off_when_bright": "Spegne le luci quando si passa da buio a chiaro, anche con persone nella zona. Una luce accesa a mano quando è già chiaro resta accesa.",
+                "bright_minutes": "Per quanto tempo deve restare chiaro prima che le luci si spengano."
+              }
+            },
+            "brightness": {
+              "name": "Luminosità",
+              "description": "Con quale luminosità si accendono le luci regolabili.",
+              "data": {
+                "brightness_mode": "Luminosità all'accensione",
+                "brightness_min": "Luminosità minima",
+                "brightness_dark_lux": "Luminosità minima fino a",
+                "brightness_full_lux": "Luminosità piena da"
+              },
+              "data_description": {
+                "brightness_mode": "Per le luci regolabili. Quella della lampada: Bright Rooms non invia una luminosità, quindi la lampada torna al suo ultimo livello o a quello impostato da un'altra integrazione. Segui la luce ambiente: più bassa al buio, piena con un po' di luce del giorno. Una regola può impostare una luminosità fissa.",
+                "brightness_min": "Luminosità delle luci regolabili quando la luce ambiente è pari o inferiore a \"Luminosità minima fino a\". Con 100 si accendono sempre alla luminosità piena.",
+                "brightness_dark_lux": "Fino a questa luce ambiente, le luci regolabili si accendono alla luminosità minima.",
+                "brightness_full_lux": "Da questa luce ambiente in su, le luci regolabili si accendono alla luminosità piena; nel mezzo la luminosità cresce in modo uniforme. Deve essere più alto di \"Luminosità minima fino a\"."
+              }
+            },
+            "off": {
+              "name": "Spegnimento",
+              "description": "Quando non resta nessuno, le luci attendono, si abbassano come avviso e poi si spengono.",
+              "data": {
+                "empty_wait": "Attesa dopo che la zona si svuota",
+                "dim_percent": "Avviso: abbassa al",
+                "dim_wait": "Avviso: abbassate per",
+                "keep_manual": "Le luci accese a mano restano accese fino alla prossima uscita"
+              },
+              "data_description": {
+                "empty_wait": "Quanto attendono le luci quando non viene più rilevato nessuno, prima dell'avviso o dello spegnimento. Il tempo di rilascio del sensore si aggiunge a questo.",
+                "dim_percent": "Prima di spegnersi, le luci regolabili si abbassano a questa quota della loro luminosità come avviso. Se qualcuno torna, riprendono la loro luminosità. Con 100 non c'è avviso.",
+                "dim_wait": "Per quanto tempo le luci restano abbassate prima di spegnersi. Con 0 non c'è avviso.",
+                "keep_manual": "Una luce accesa a mano (interruttore, app, voce o un'altra automazione) mentre la zona è vuota non si spegne dopo l'attesa: si spegne alla prossima uscita di qualcuno, o quando fa chiaro."
+              }
+            },
+            "advanced": {
+              "name": "Avanzate",
+              "description": "Altre luci viste dal sensore di illuminamento e impostazioni per lampadine particolari.",
+              "data": {
+                "auto_other_lights": "Il sensore vede anche le luci delle altre zone di quest'area",
+                "other_lights": "Altre luci viste dal sensore",
+                "min_off_seconds": "Tempo minimo da spenta prima di riaccendere",
+                "transition": "Dissolvenza allo spegnimento"
+              },
+              "data_description": {
+                "auto_other_lights": "Serve solo per imparare i contributi: se una di queste luci cambia durante una misura, la misura viene scartata.",
+                "other_lights": "Luci di altre aree, o non gestite da Bright Rooms, che arrivano al sensore di illuminamento, come una lampada nella stanza accanto con la porta aperta. Se una di loro cambia durante una misura, la misura viene scartata.",
+                "min_off_seconds": "Per le lampadine che si comportano male se spente e riaccese in fretta, per esempio cambiando colore. 0 per la maggior parte delle luci.",
+                "transition": "Quanto impiegano le luci regolabili a sfumare quando si spengono."
+              }
+            }
+          }
         },
         "reconfigure": {
           "title": "Modifica zona luce",
-          "data": {
-            "name": "Nome",
-            "area": "Stanza (area)",
-            "presence_sensors": "Sensori di presenza",
-            "passage_sensors": "Sensori di passaggio (porte e finestre)",
-            "passage_wait": "Presenza dopo un'apertura",
-            "passage_close_ends": "La chiusura termina la presenza",
-            "auto_neighbors": "Le altre zone della stessa stanza contano come presenze vicine",
-            "neighbor_zones": "Zone vicine",
-            "zone_sensors": "Presenze vicine",
-            "lights": "Luci",
-            "illuminance_sensor": "Sensore di luminosità",
-            "auto_other_lights": "Le luci delle altre zone di questa stanza",
-            "other_lights": "Altre luci",
-            "on_delay": "Presenza prima di accendere",
-            "only_when_dark": "Accendi solo con il buio",
-            "dark_below": "Buio sotto",
-            "bright_above": "Luce sopra",
-            "off_when_bright": "Spegni quando fa giorno",
-            "on_when_dark": "Accendi quando diventa buio",
-            "bright_minutes": "Luce per almeno",
-            "min_off_seconds": "Tempo minimo fra due cambi",
-            "brightness_min": "Luminosità al buio",
-            "brightness_dark_lux": "Luminosità minima fino a",
-            "brightness_full_lux": "Luminosità piena da",
-            "keep_manual": "Le luci accese a mano restano accese",
-            "empty_wait": "Attesa con la zona vuota",
-            "zone_wait": "Attesa massima in più con le aree vicine occupate",
-            "dim_percent": "Abbassa al",
-            "dim_wait": "Abbassate per",
-            "transition": "Transizione allo spegnimento"
-          },
-          "data_description": {
-            "name": "Compare nel pannello e sul dispositivo della zona, per esempio \"Piano cottura\" o \"Tavolo\".",
-            "area": "La stanza a cui appartiene la zona: le sue zone condividono l'interruttore Automatico della stanza e, di norma, contano come presenze vicine l'una dell'altra.",
-            "presence_sensors": "La zona è occupata finché almeno uno è acceso.",
-            "passage_sensors": "Un'apertura accende subito e conta come presenza per il tempo seguente; una porta che resta aperta non tiene accese le luci. Non contano come presenze vicine per le altre zone.",
-            "passage_wait": "Quanto conta come presenza un'apertura. Una nuova apertura ricomincia il conteggio.",
-            "passage_close_ends": "Per una porta che si chiude uscendo (box, ripostiglio): alla chiusura la zona è vuota e le luci si spengono dopo l'attesa, anche quelle accese a mano. Spento, per una porta che si chiude dopo essere usciti (terrazzo): la presenza continua fino alla fine del tempo.",
-            "zone_sensors": "Altri sensori di presenza che contano come presenze vicine. Se uno di questi rileva qualcuno, lo spegnimento aspetta di più: spesso ci si sposta lì vicino e si torna.",
-            "lights": "Le luci comandate da Bright Rooms. Una luce può stare in una sola zona.",
-            "illuminance_sensor": "Facoltativo. Senza, la zona è sempre considerata al buio e le luci dimmerabili si accendono al massimo.",
-            "other_lights": "Luci di altre stanze o non gestite da Bright Rooms viste dal sensore: se una cambia durante una misura, la misura viene scartata.",
-            "on_delay": "Per quanto tempo deve esserci qualcuno, senza interruzioni, prima di accendere.",
-            "only_when_dark": "La luce ambiente si misura senza le luci della zona.",
-            "bright_above": "Deve essere più alta della soglia del buio: nel mezzo la zona resta com'era.",
-            "off_when_bright": "Anche con qualcuno nella zona, ma solo nel passaggio dal buio alla luce: una luce accesa a mano quando c'è già luce resta accesa.",
-            "on_when_dark": "Se passa dalla luce al buio con qualcuno nella zona e tutte le luci spente, le luci si accendono come se fosse appena entrato. Solo in quel momento: le luci spente a mano quando è già buio restano spente. Vale solo con \"Accendi solo con il buio\".",
-            "min_off_seconds": "Per le lampade che cambiano tonalità se spente e riaccese in fretta.",
-            "brightness_min": "Luci dimmerabili: luminosità con la luce ambiente fino al valore seguente; 100 % dal valore della luminosità piena, in proporzione nel mezzo.",
-            "keep_manual": "Una luce accesa a mano a zona vuota non viene spenta dall'attesa della zona vuota: si spegne alla prossima uscita (una presenza che finisce o una chiusura) o con la luce del giorno.",
-            "empty_wait": "Con la zona e le presenze vicine vuote, prima di abbassare o spegnere.",
-            "dim_percent": "Prima di spegnere, le luci dimmerabili si abbassano a questa parte della loro luminosità come avviso (100 % = nessun avviso). Se qualcuno torna, riprendono la luminosità di prima.",
-            "transition": "Solo luci dimmerabili.",
-            "auto_neighbors": "I loro sensori di presenza fanno aspettare di più prima di spegnere, come presenze vicine.",
-            "neighbor_zones": "Zone di qualsiasi stanza i cui sensori di presenza contano anch'essi come presenze vicine (una cucina aperta sul soggiorno).",
-            "auto_other_lights": "Servono solo per misurare l'apporto delle lampade: se una cambia durante una misura, la misura viene scartata."
+          "description": "Le regole si modificano nel pannello Bright Rooms e restano quando salvi da qui.",
+          "sections": {
+            "zone": {
+              "name": "Zona luce",
+              "description": "Una zona luce è un gruppo di luci comandate dai propri sensori di presenza. Un'area può avere più zone, come la scrivania e il divano di un soggiorno open space. Bright Rooms accende e spegne solo le luci scelte qui.",
+              "data": {
+                "name": "Nome",
+                "area": "Area",
+                "lights": "Luci"
+              },
+              "data_description": {
+                "name": "Compare nel pannello e sul dispositivo della zona. Per esempio \"Soggiorno\", oppure \"Scrivania\" e \"Divano\" quando un'area ha più zone.",
+                "area": "L'area di Home Assistant della zona. Le zone della stessa area condividono il suo interruttore Automatico (tutte le zone) e, se non lo cambi, contano come presenza vicina l'una per l'altra.",
+                "lights": "Le luci che Bright Rooms accende e spegne. Una luce può appartenere a una sola zona."
+              }
+            },
+            "presence": {
+              "name": "Presenza",
+              "description": "I sensori che dicono quando qualcuno è nella zona.",
+              "data": {
+                "presence_sensors": "Sensori di presenza",
+                "on_delay": "Ritardo di accensione"
+              },
+              "data_description": {
+                "presence_sensors": "Sensori di movimento, di occupazione o di presenza. La zona è occupata finché almeno uno è acceso. Una zona ha bisogno di almeno un sensore di presenza o di un sensore di porte e finestre.",
+                "on_delay": "Per quanto tempo una presenza deve essere rilevata senza interruzioni prima che le luci si accendano. Con 0 si accendono subito."
+              }
+            },
+            "doors": {
+              "name": "Porte e finestre",
+              "description": "Per i posti dove aprire una porta vuol dire che qualcuno sta entrando, come un bagno, una cabina armadio o un balcone.",
+              "data": {
+                "passage_sensors": "Sensori di porte e finestre",
+                "passage_wait": "Durata della presenza dopo un'apertura",
+                "passage_close_ends": "Alla chiusura la zona è vuota"
+              },
+              "data_description": {
+                "passage_sensors": "Un'apertura accende subito le luci e conta come presenza per il tempo qui sotto. Una porta lasciata aperta non tiene accese le luci. Funzionano anche senza sensori di presenza e non contano mai come presenza vicina per le altre zone.",
+                "passage_wait": "Per quanto tempo un'apertura conta come presenza. Una nuova apertura la fa ripartire.",
+                "passage_close_ends": "Attivo per i posti da cui si esce chiudendo la porta, come una cabina armadio o una dispensa: le luci si spengono dopo l'attesa, anche quelle accese a mano. Disattivo quando la porta si chiude con qualcuno dentro, come in un bagno o su un balcone: la presenza dura allora tutto il tempo. Se si resta dentro a porta chiusa, aggiungi un sensore di presenza."
+              }
+            },
+            "nearby": {
+              "name": "Presenza vicina",
+              "description": "Finché qualcuno è rilevato vicino, le luci attendono di più prima di spegnersi: spesso ci si sposta nella zona accanto e si torna.",
+              "data": {
+                "auto_neighbors": "Le altre zone di quest'area contano come vicine",
+                "neighbor_zones": "Zone vicine di altre aree",
+                "zone_sensors": "Altri sensori vicini",
+                "zone_wait": "Attesa massima in più per la presenza vicina"
+              },
+              "data_description": {
+                "auto_neighbors": "I loro sensori di presenza fanno attendere più a lungo lo spegnimento delle luci di questa zona: ci si sposta spesso tra le zone di un'area.",
+                "neighbor_zones": "Zone di altre aree i cui sensori di presenza contano anch'essi come presenza vicina, per esempio la cucina di un open space con il soggiorno.",
+                "zone_sensors": "Altri sensori di presenza che contano come presenza vicina, come quello di un corridoio. Finché uno di loro è acceso, lo spegnimento attende di più.",
+                "zone_wait": "Finché qualcuno è rilevato vicino, le luci attendono al massimo questo tempo in più prima di spegnersi. Dopo, la presenza vicina non le trattiene più."
+              }
+            },
+            "daylight": {
+              "name": "Accensione, buio e chiaro",
+              "description": "La luce ambiente è la lettura del sensore di illuminamento meno quanto aggiungono le lampade della zona, così una lampada non viene mai scambiata per luce del giorno.",
+              "data": {
+                "turn_on": "Accensione automatica",
+                "on_when_dark": "Accendi anche quando fa buio",
+                "dark_source": "Buio e chiaro da",
+                "illuminance_sensor": "Sensore di illuminamento",
+                "dark_zone": "Zona luce",
+                "sun_elevation": "Buio sotto l'altezza del sole",
+                "dark_below": "Buio sotto",
+                "bright_above": "Chiaro sopra",
+                "off_when_bright": "Spegni quando fa chiaro",
+                "bright_minutes": "Spegni dopo chiaro per"
+              },
+              "data_description": {
+                "turn_on": "Quando è buio: le luci si accendono quando arriva qualcuno ed è buio. A ogni arrivo: qualunque sia la luce. Mai: le luci si accendono a mano (interruttore, app, voce o un'altra automazione) e Bright Rooms le spegne soltanto.",
+                "on_when_dark": "Con qualcuno già nella zona e tutte le luci spente, le luci si accendono quando fa buio. Solo in quel momento: le luci spente a mano quando è già buio restano spente.",
+                "dark_source": "Il sensore di illuminamento della zona: la luce ambiente si misura senza le lampade della zona. Un'altra zona luce: per una zona senza sensore accanto a una che lo ha. L'altezza del sole: per una zona senza sensore, come un corridoio o un balcone.",
+                "illuminance_sensor": "Mettilo dove arriva la luce delle lampade della zona: Bright Rooms impara quanto aggiunge ciascuna e lo sottrae. Senza, la zona conta sempre come buia.",
+                "dark_zone": "La zona di cui questa zona usa la luce ambiente e lo stato di buio. Deve prendere buio e chiaro dal proprio sensore o dal sole.",
+                "sun_elevation": "Buio quando il sole è più basso di così, chiaro quando è più alto di 1°. 0° è l'orizzonte; i valori negativi sono dopo il tramonto.",
+                "dark_below": "La zona diventa buia quando la luce ambiente scende sotto questo valore.",
+                "bright_above": "La zona diventa chiara quando la luce ambiente sale sopra questo valore. Deve essere più alto di \"Buio sotto\": nel mezzo la zona resta com'è, così una nuvola di passaggio non accende né spegne le luci.",
+                "off_when_bright": "Spegne le luci quando si passa da buio a chiaro, anche con persone nella zona. Una luce accesa a mano quando è già chiaro resta accesa.",
+                "bright_minutes": "Per quanto tempo deve restare chiaro prima che le luci si spengano."
+              }
+            },
+            "brightness": {
+              "name": "Luminosità",
+              "description": "Con quale luminosità si accendono le luci regolabili.",
+              "data": {
+                "brightness_mode": "Luminosità all'accensione",
+                "brightness_min": "Luminosità minima",
+                "brightness_dark_lux": "Luminosità minima fino a",
+                "brightness_full_lux": "Luminosità piena da"
+              },
+              "data_description": {
+                "brightness_mode": "Per le luci regolabili. Quella della lampada: Bright Rooms non invia una luminosità, quindi la lampada torna al suo ultimo livello o a quello impostato da un'altra integrazione. Segui la luce ambiente: più bassa al buio, piena con un po' di luce del giorno. Una regola può impostare una luminosità fissa.",
+                "brightness_min": "Luminosità delle luci regolabili quando la luce ambiente è pari o inferiore a \"Luminosità minima fino a\". Con 100 si accendono sempre alla luminosità piena.",
+                "brightness_dark_lux": "Fino a questa luce ambiente, le luci regolabili si accendono alla luminosità minima.",
+                "brightness_full_lux": "Da questa luce ambiente in su, le luci regolabili si accendono alla luminosità piena; nel mezzo la luminosità cresce in modo uniforme. Deve essere più alto di \"Luminosità minima fino a\"."
+              }
+            },
+            "off": {
+              "name": "Spegnimento",
+              "description": "Quando non resta nessuno, le luci attendono, si abbassano come avviso e poi si spengono.",
+              "data": {
+                "empty_wait": "Attesa dopo che la zona si svuota",
+                "dim_percent": "Avviso: abbassa al",
+                "dim_wait": "Avviso: abbassate per",
+                "keep_manual": "Le luci accese a mano restano accese fino alla prossima uscita"
+              },
+              "data_description": {
+                "empty_wait": "Quanto attendono le luci quando non viene più rilevato nessuno, prima dell'avviso o dello spegnimento. Il tempo di rilascio del sensore si aggiunge a questo.",
+                "dim_percent": "Prima di spegnersi, le luci regolabili si abbassano a questa quota della loro luminosità come avviso. Se qualcuno torna, riprendono la loro luminosità. Con 100 non c'è avviso.",
+                "dim_wait": "Per quanto tempo le luci restano abbassate prima di spegnersi. Con 0 non c'è avviso.",
+                "keep_manual": "Una luce accesa a mano (interruttore, app, voce o un'altra automazione) mentre la zona è vuota non si spegne dopo l'attesa: si spegne alla prossima uscita di qualcuno, o quando fa chiaro."
+              }
+            },
+            "advanced": {
+              "name": "Avanzate",
+              "description": "Altre luci viste dal sensore di illuminamento e impostazioni per lampadine particolari.",
+              "data": {
+                "auto_other_lights": "Il sensore vede anche le luci delle altre zone di quest'area",
+                "other_lights": "Altre luci viste dal sensore",
+                "min_off_seconds": "Tempo minimo da spenta prima di riaccendere",
+                "transition": "Dissolvenza allo spegnimento"
+              },
+              "data_description": {
+                "auto_other_lights": "Serve solo per imparare i contributi: se una di queste luci cambia durante una misura, la misura viene scartata.",
+                "other_lights": "Luci di altre aree, o non gestite da Bright Rooms, che arrivano al sensore di illuminamento, come una lampada nella stanza accanto con la porta aperta. Se una di loro cambia durante una misura, la misura viene scartata.",
+                "min_off_seconds": "Per le lampadine che si comportano male se spente e riaccese in fretta, per esempio cambiando colore. 0 per la maggior parte delle luci.",
+                "transition": "Quanto impiegano le luci regolabili a sfumare quando si spengono."
+              }
+            }
           }
         }
+      }
+    }
+  },
+  "selector": {
+    "turn_on": {
+      "options": {
+        "when_dark": "Quando è buio",
+        "always": "A ogni arrivo",
+        "never": "Mai (solo spegnimento)"
+      }
+    },
+    "brightness_mode": {
+      "options": {
+        "keep": "Quella della lampada",
+        "ambient": "Segui la luce ambiente"
+      }
+    },
+    "dark_source": {
+      "options": {
+        "sensor": "Il sensore di illuminamento della zona",
+        "zone": "Un'altra zona luce",
+        "sun": "L'altezza del sole"
       }
     }
   },
@@ -190,16 +367,16 @@
             "name": "Lettura del sensore"
           },
           "held": {
-            "name": "In attesa"
+            "name": "Ferma"
           }
         }
       },
       "status": {
         "name": "Stato",
         "state": {
-          "disabled": "Disattivata",
-          "off": "Spente",
-          "on": "Accese",
+          "disabled": "Automatico spento",
+          "off": "Luci spente",
+          "on": "Luci accese",
           "waiting": "In attesa di spegnere",
           "dimmed": "Abbassate, stanno per spegnersi"
         },
@@ -218,18 +395,19 @@
           "reason": {
             "name": "Motivo",
             "state": {
-              "presence_dark": "Presenza al buio",
-              "presence_always": "Presenza",
-              "became_dark": "È diventato buio",
-              "light_back": "Luce tornata disponibile",
-              "bright": "C'è abbastanza luce",
+              "presence_dark": "Arrivo al buio",
+              "presence_always": "Arrivo",
+              "became_dark": "Ha fatto buio",
+              "light_back": "Luce di nuovo disponibile",
+              "bright": "Ha fatto chiaro",
               "empty": "Zona vuota",
-              "zone_timeout": "Zona vuota, presenze vicine ancora rilevate",
+              "zone_timeout": "Vuota; finita l'attesa per la presenza vicina",
               "presence_back": "È tornato qualcuno",
-              "changed_by_someone_else": "Luci cambiate da qualcun altro",
-              "not_dark": "Non è buio",
+              "changed_by_someone_else": "Cambiate a mano",
+              "not_dark": "Non era buio",
               "lights_already_on": "Luci già accese",
-              "disabled": "Disattivata"
+              "disabled": "Automatico spento",
+              "blocked": "Una regola blocca l'accensione"
             }
           },
           "at": {
@@ -239,7 +417,7 @@
             "name": "Dettaglio"
           },
           "active_band": {
-            "name": "Fascia"
+            "name": "Regola"
           },
           "deadline": {
             "name": "Prossimo passo"
@@ -247,7 +425,7 @@
         }
       },
       "contribution": {
-        "name": "Apporto {light}",
+        "name": "Contributo {light}",
         "state_attributes": {
           "samples": {
             "name": "Misure"
@@ -263,7 +441,7 @@
         "name": "Automatico"
       },
       "area_automatic": {
-        "name": "Automatico"
+        "name": "Automatico (tutte le zone)"
       }
     }
   }

@@ -13,8 +13,8 @@ from custom_components.bright_rooms.const import (
     CONF_BRIGHTNESS_MIN,
     CONF_MIN_OFF_SECONDS,
     CONF_ON_DELAY,
-    CONF_ONLY_WHEN_DARK,
     CONF_OTHER_LIGHTS,
+    CONF_TURN_ON,
     ROOM_DEFAULTS,
 )
 from custom_components.bright_rooms.engine import RoomConfig
@@ -110,7 +110,7 @@ async def test_always_and_brightness_curve(
         hass,
         freezer,
         lux="105",
-        **{CONF_ONLY_WHEN_DARK: False, CONF_BRIGHTNESS_MIN: 20},
+        **{CONF_TURN_ON: "always", CONF_BRIGHTNESS_MIN: 20},
     )
     await presence(hass, True)
     await settle(hass)
@@ -322,7 +322,7 @@ async def test_dusk_ignored_without_only_when_dark(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """The lights went on at arrival; turned off by hand, they stay off at dusk."""
-    entry, lights = await make(hass, freezer, lux="500", **{CONF_ONLY_WHEN_DARK: False})
+    entry, lights = await make(hass, freezer, lux="500", **{CONF_TURN_ON: "always"})
     await presence(hass, True)
     await settle(hass)
     assert _last(kitchen(entry)) == ("turned_on", "presence_always")
@@ -635,13 +635,30 @@ async def test_change_by_someone_else_restarts_the_waits(
     room = kitchen(entry)
     await presence(hass, False)
     await advance(hass, freezer, 10)
-    set_light(hass, CEILING, "on", brightness=100)
+    set_light(hass, STRIP, "off")
+    set_light(hass, STRIP, "on")
     await hass.async_block_till_done()
     assert room.status == "waiting"  # the empty wait starts again
     await advance(hass, freezer, 29)
     await settle(hass)
     assert lights.calls == []
     await advance(hass, freezer, 1)
+    await settle(hass)
+    assert room.status == "dimmed"
+
+
+async def test_brightness_changed_by_someone_else_keeps_the_wait(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Another integration adjusting the level does not restart the wait."""
+    entry, _ = await _lights_on(hass, freezer, keep_manual=True)
+    room = kitchen(entry)
+    await presence(hass, False)
+    await advance(hass, freezer, 10)
+    set_light(hass, CEILING, "on", brightness=100)
+    await hass.async_block_till_done()
+    assert room.status == "waiting"
+    await advance(hass, freezer, 20)
     await settle(hass)
     assert room.status == "dimmed"
 
@@ -1361,6 +1378,8 @@ async def test_band_overrides_the_empty_wait(
     room = kitchen(entry)
     assert room.active_band().id == "eve"
     assert room.effective() == {
+        "brightness": None,
+        "block_on": False,
         "on_delay": 0,
         "empty_wait": 120,
         "zone_wait": 150,
@@ -1413,10 +1432,12 @@ async def test_band_shown_on_the_status_sensor(
     band = {**BAND_EVENING, "name": None, "start": "20:00", "end": "20:15"}
     entry, _ = await make(hass, freezer, schedule=[band])
     status = "sensor.kitchen_bright_rooms_kitchen_status"
-    assert hass.states.get(status).attributes["active_band"] == "20:00–20:15"
+    assert hass.states.get(status).attributes["active_band"] == "#1"
     snap = kitchen(entry).snapshot()
     assert snap["active_band"] == "eve"
     assert snap["effective"] == {
+        "brightness": None,
+        "block_on": False,
         "on_delay": 0,
         "empty_wait": 120,
         "zone_wait": 150,
@@ -1730,7 +1751,7 @@ async def test_band_on_another_rooms_light(
     status = "sensor.kitchen_bright_rooms_kitchen_status"
     assert room.active_band().id == "b"
     assert room.effective()["empty_wait"] == 300
-    assert hass.states.get(status).attributes["active_band"] == "dark"
+    assert hass.states.get(status).attributes["active_band"] == "#1"
     hass.states.async_set(LIVING_LUX, "500", {"device_class": "illuminance"})
     await hass.async_block_till_done()
     # The living room is bright now: the kitchen's band ends at once.
@@ -1775,7 +1796,7 @@ async def test_on_delay_by_day_and_evening(
     """Bright: 120 s of presence before turning on; dark: the room's 0 s."""
     band = {"id": "day", "light": "bright", "on_delay": 120}
     entry, lights = await make(
-        hass, freezer, lux="500", schedule=[band], **{CONF_ONLY_WHEN_DARK: False}
+        hass, freezer, lux="500", schedule=[band], **{CONF_TURN_ON: "always"}
     )
     assert kitchen(entry).effective()["on_delay"] == 120
     await presence(hass, True)
@@ -1823,7 +1844,7 @@ async def test_light_and_time_band_in_the_engine(
     room = kitchen(entry)
     assert room.active_band().id == "x"  # 20:10, dark
     status = "sensor.kitchen_bright_rooms_kitchen_status"
-    assert hass.states.get(status).attributes["active_band"] == "18:00–23:00 · dark"
+    assert hass.states.get(status).attributes["active_band"] == "#1"
     await lux(hass, 500)
     assert room.active_band() is None
     assert hass.states.get(status).attributes["active_band"] is None

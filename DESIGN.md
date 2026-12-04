@@ -19,15 +19,15 @@ keys and in the engine's text means a light zone, unless it says area.
 
 - **Light zone** ("zona luce"): a subentry (type `room`): a group of lights switched by its own presence
   sensors, with its illuminance sensor, settings and bands, a unique name, in a Home Assistant area. Several
-  zones may share an area (a kitchen with the cooktop lights on the kitchen sensor and the table lamp on the
-  table sensor). Subentries have no unique id; the subentry title, the device name ("Bright Rooms ‹name›")
+  zones may share an area (an open-plan living room with the desk lamp on the desk sensor and the ceiling
+  lights on the sofa sensor). Subentries have no unique id; the subentry title, the device name ("Bright Rooms ‹name›")
   and the snapshot `name` are the zone's name. Zones saved without a name (0.1.0) are named after their
   area.
 - **Room**: a Home Assistant area; its light zones are grouped by their `area`. Nothing is configured on a
   room. Each room with zones has a device "Bright Rooms ‹area name›" (in that area, `via_device` the entry's
   device) with an **Automatic** switch for all its zones; the zones' devices hang from it.
 - **Nearby presence (neighbours)**: presence sensors of other places that make turning off wait longer
-  (people move between the cooktop and the table and come back). The effective neighbouring sensors of a
+  (people move between the desk and the sofa and come back). The effective neighbouring sensors of a
   zone are, in this order and without repeats, minus the zone's own presence sensors:
   1. **automatic** (`auto_neighbors`, default true): the presence sensors of the other zones of the same
      area;
@@ -69,7 +69,7 @@ keys and in the engine's text means a light zone, unless it says area.
   brightness/255 for dimmable lights, 1 for on/off lights. Rounded to an integer.
   - After a room light changes while running (on/off or brightness) the ambient value is **held**
     (previous value kept) for `settle_seconds` (global option, default 75): illuminance sensors report late
-    (the SONOFF SNZB-06P24 every ~30 s) and some lamps ramp up.
+    (some only every ~30 s) and some lamps ramp up.
   - It is also held while a room light is unavailable, or while a light that is on has contribution `None`.
   - A light that becomes available again (an integration starting up, a dropped connection) does not start
     a hold: it only tells its state. At startup or reload the ambient light is computed at once from the
@@ -83,7 +83,7 @@ keys and in the engine's text means a light zone, unless it says area.
     on;
   - **undecided** (a reading exists but the ambient light is not known yet: held after a change with no
     earlier value, a light on with an unknown contribution, a light unavailable): a turn-on (arrival,
-    `light_back`, the recheck after `min_off_seconds`) with `only_when_dark` waits for the decision, at most
+    `light_back`, the recheck after `min_off_seconds`) with `turn_on` `when_dark` waits for the decision, at most
     `settle_seconds` + 15 s from when it started waiting, then applies the normal rules with the decided
     value; still undecided after that, it counts as dark (like no reading). Light-conditioned bands treat
     both cases as not met.
@@ -107,11 +107,15 @@ keys and in the engine's text means a light zone, unless it says area.
 | `auto_other_lights` | bool | true | The lights of the other zones of the same area count as other lights |
 | `other_lights` | list of light | `[]` | Manual other lights ("Altre luci"): lights of other rooms, or not managed by Bright Rooms, that the illuminance sensor sees |
 | `on_delay` | s, 0–600 | 0 | Continuous presence needed before turning on |
-| `only_when_dark` | bool | true | Turn on only when dark (or no reading) |
+| `turn_on` | `when_dark` \| `always` \| `never` | `when_dark` | Automatic turn-on: only when dark (or no reading), at every arrival, or never (vacancy: people turn the lights on, Bright Rooms turns them off). Replaces `only_when_dark` (0.4.0 migration) |
+| `brightness_mode` | `keep` \| `ambient` | `keep` | Dimmable lights at turn-on: `keep` sends no brightness (the lamp's own last level, or another integration's such as Adaptive Lighting); `ambient` follows the brightness curve below. Zones saved before 0.4.0 are migrated to `ambient` |
+| `dark_source` | `sensor` \| `zone` \| `sun` | `sensor` | Where dark and bright come from (below) |
+| `dark_zone` | zone id | none | With `dark_source` `zone`: the zone whose ambient light and dark state this zone uses |
+| `sun_elevation` | °, −12–30 | 3 | With `dark_source` `sun`: dark below this elevation of `sun.sun`, bright above it + 1° |
 | `dark_below` | lx | 40 | Dark under this ambient light |
 | `bright_above` | lx | 80 | Bright over this (must be > `dark_below`) |
 | `off_when_bright` | bool | true | Turn off when it becomes bright |
-| `on_when_dark` | bool | true | Turn on when it becomes dark with people already in the room (only with `only_when_dark`) |
+| `on_when_dark` | bool | true | Turn on when it becomes dark with people already in the room (only with `turn_on` `when_dark`) |
 | `bright_minutes` | min, 0–120 | 10 | Bright for this long before turning off |
 | `min_off_seconds` | s, 0–60 | 0 | Minimum time between a light's last change and turning it on (lamps that change tint when switched quickly) |
 | `brightness_min` | %, 1–100 | 100 | Dimmable lights: brightness at or below `brightness_dark_lux` |
@@ -129,21 +133,67 @@ Validation errors (keys for translations): `name_taken` (another zone has the sa
 `brightness_lux_order` (`brightness_full_lux` must be > `brightness_dark_lux`), `light_in_other_room` (a light
 can belong to one room only), `schedule_invalid` (below).
 
-### Bands (`schedule`)
+### 0.4.0: turn-on modes, daylight sources, measuring
+
+- **`turn_on` `never`**: no automatic turn-on of any kind (arrival, `became_dark`, `light_back` without a
+  goal). Turning off, the warning, re-entry after an empty turn-off (lights Bright Rooms itself turned off)
+  and `bright` work as usual. A rule with `block_on` gives the same for its duration.
+- **Brightness at turn-on**: a rule's `brightness` (%), when the active rule has one, else the curve with
+  `brightness_mode` `ambient`, else nothing (`keep`: `light.turn_on` without brightness; lamps that are off
+  come back at their last level). Restores (dimming cancelled, re-entry, goal brightness) are unchanged.
+- **Daylight sources** (`dark_source`):
+  - `sensor`: as before (the zone's illuminance sensor and contributions; no sensor = always dark).
+  - `zone`: the zone takes `ambient` and `dark` from `dark_zone` (its own illuminance sensor is not used and
+    nothing is learned; `raw_lux` is null; held follows the other zone). The target must be another zone
+    whose own `dark_source` is not `zone` (no chains): error `dark_zone_invalid`. A change of the target's
+    dark state or ambient light updates the zone at once (same transition rules: bright timer,
+    `became_dark`, a turn-on waiting for a decision). A deleted target falls back to `dark_source` `sensor`
+    at the next reload.
+  - `sun`: `dark` from `sun.sun`'s `elevation` attribute with hysteresis (`True` below `sun_elevation`,
+    `False` above `sun_elevation` + 1, unchanged in between; first value below/above `sun_elevation`);
+    `ambient` null, so the brightness curve gives 100 %. Unavailable `sun.sun` → dark `None` (counts as dark
+    for turning on, like no reading).
+- **Measuring** (`bright_rooms/room/measure`): measures every light of the zone alone, on demand. Refused
+  (`not_supported`) without `dark_source` `sensor` and an illuminance sensor, and (`busy`) while a measurement
+  runs. Steps: remember which lights are on (and their brightness); turn every room light off; for each light
+  in order: wait `settle_seconds`, read the raw illuminance ("before"; above `learn_ambient_max` → stop with
+  `too_bright`), turn the light on at full brightness (255; on/off lights plainly), wait `settle_seconds`,
+  read again ("after"), store `round(max(0, after − before))` (with 0–4 lx: stored as measured, the sensor
+  barely sees that light), turn it off. At the end the remembered lights are turned on again as they were.
+  While measuring the zone does nothing on its own (no turn-on, turn-off, bright rule, normal learning,
+  light-back handling); a room or other light changed by someone else, the zone disabled, or an unavailable
+  reading stops it (`stopped`, lights left as they are). The result of the last measurement (`done`,
+  `too_bright`, `stopped`, `no_reading`) is kept in memory for the panel (`measure: {running: bool,
+  light: entity_id|null, result: str|null, at: iso|null}`).
+- **Learning feedback**: each light keeps in memory the reason of its last discarded measurement
+  (`last_rejection`, a `Rejection` value, cleared by a valid one). `blocked_by`: room lights that are on with
+  an unknown contribution (they hold the ambient light: the bright rule cannot fire).
+- **Lights changed by someone else, brightness only** (0.4.0): a brightness change of a light that stays on
+  does not mark it as turned on by hand (`keep_manual`), and during the empty wait (`waiting`) does not
+  cancel the turn-off sequence (another integration adjusting the level); while dimmed (the warning) it still
+  cancels it, as someone wants light.
+
+### Rules (`schedule`, called "bands" in the code)
 
 - Band = `{id, name|null, start: "HH:MM"|null, end: "HH:MM"|null, days: [...], light: "bright"|"dark"|null,
-  light_room: room_id|null, on_delay: int|null, empty_wait: int|null, zone_wait: int|null,
-  zone_sensors: [entity_id]|null}`.
+  light_room: room_id|null, entity: entity_id|null, entity_state: str|null, on_delay: int|null,
+  empty_wait: int|null, zone_wait: int|null, zone_sensors: [entity_id]|null, brightness: int|null,
+  block_on: bool|null}`. In the UI a band is a **rule** ("regola").
   - Conditions (all set ones must hold): time window if `start` and `end` are both set (both or neither;
     [start, end), end ≤ start crosses midnight (end = start: the whole day), `days` refers to the day the
     window started; with no time window, `days` restricts by the current weekday; empty = every day); light
     if `light` is set: the band is active when the dark state of `light_room` (default: this room; any
     configured room of the entry) is False for "bright" / True for "dark". Dark None (unknown) → a light
-    condition is not met.
-  - At least one condition (time window or light) and at least one override.
+    condition is not met. Entity (0.4.0) if `entity` is set: the state of `entity` equals `entity_state`
+    (strings; `entity` and `entity_state` both or neither; for example `input_boolean.guests` = `on`). The
+    engine follows the entities of its rules: a change re-evaluates the active rule at once.
+  - At least one condition (time window, light or entity) and at least one override.
   - Overrides: `on_delay` (0–600), `empty_wait`, `zone_wait` (0–3600), `zone_sensors` (list of
     binary_sensor; `[]` = no zone in this band; null = room's own list). Not null, it replaces the zone's
-    whole effective set of neighbouring sensors (automatic, manual and `zone_sensors`).
+    whole effective set of neighbouring sensors (automatic, manual and `zone_sensors`). `brightness` (1–100,
+    0.4.0): dimmable lights turned on automatically while the rule is active get this brightness, whatever
+    `brightness_mode`. `block_on` (0.4.0): true = no automatic turn-on while the rule is active (false and
+    null: no override).
   - First active band in list order wins, as now. Existing bands (time only, empty_wait/zone_wait) stay
     valid unchanged (missing keys = null).
 - `id`: uuid hex, generated by the backend if missing (an existing `id` is kept; an empty or repeated one is
@@ -159,20 +209,50 @@ can belong to one room only), `schedule_invalid` (below).
   as they are; `[]` removes them. The backend normalizes each band and always writes every key:
   `start`/`end` as "HH:MM" ("HH:MM:SS" accepted) or null, `days` in week order without repeats, `name`
   trimmed (empty → null), `light` and `light_room` ("" → null; `light_room` is null when `light` is null),
-  number overrides as int, `zone_sensors` without repeats.
+  number overrides as int, `zone_sensors` without repeats, `entity`/`entity_state` ("" → null; trimmed),
+  `block_on` true or null.
 - Validation errors as before: `{"schedule": "schedule_invalid"}` for anything wrong (not a list, more than
   8 bands), plus `"schedule.<index>": "schedule_invalid"` for each invalid band (bad or half time window,
   unknown day, unknown `light`, `light_room` not a room of the entry (null = this room, also on a new room),
   no condition, no override, a number out of range or not whole, `zone_sensors` not a list of
-  `binary_sensor.*` ids, name not a string). With any error nothing is saved.
+  `binary_sensor.*` ids, name not a string, half entity condition or `entity` not an entity id,
+  `brightness` out of 1–100, `block_on` not a bool). With any error nothing is saved.
 - Not part of the ha-form `schema` list (the panel has its own editor), but present in the `schema`
   command's `values` (`[]` for a new room) and in the snapshot's `config`. The subentry reconfigure flow in
   Home Assistant's UI preserves it; a room added there starts with `[]`.
 - Snapshot additions per room: `active_band: id|null`, `effective: {on_delay: int, empty_wait: int,
-  zone_wait: int, zone_sensors: [entity_id]}`. A band activating or deactivating (time, weekday at
+  zone_wait: int, zone_sensors: [entity_id], brightness: int|null, block_on: bool}`. A band activating or deactivating (time, weekday at
   midnight, or a light change) updates `active_band` immediately (entities and subscriptions).
-- Status sensor attribute `active_band`: the band's name, else a description: the time range and/or
-  "bright"/"dark" (e.g. "22:00–06:00", "dark", "18:00–23:00 · dark").
+- Status sensor attribute `active_band`: the rule's name, else `#N` (its 1-based position); the panel writes
+  its own description of the conditions.
+
+### Migration (config entry version 1.2, 0.4.0)
+
+`async_migrate_entry` from minor version 1 to 2 rewrites every zone subentry: `only_when_dark` true →
+`turn_on` `when_dark`, false → `always` (missing → `when_dark`), the key removed; `brightness_mode` `ambient`
+when missing (the behaviour of 0.3 and earlier). Nothing else changes; bands need no migration (missing keys =
+null). A zone saved without `turn_on` or `brightness_mode` after the migration takes the defaults.
+
+### Form sections (Home Assistant flow)
+
+The subentry flow (add and reconfigure) groups the zone fields in `data_entry_flow.section`s; the values are
+flattened before validation and saving (stored data stays flat), and nested for the suggested values.
+Sections and fields, in order (collapsed ones marked):
+1. `zone`: name, area, lights.
+2. `presence`: presence_sensors, on_delay.
+3. `doors` (collapsed): passage_sensors, passage_wait, passage_close_ends.
+4. `nearby` (collapsed): auto_neighbors, neighbor_zones, zone_sensors, zone_wait.
+5. `daylight`: turn_on, on_when_dark, dark_source, illuminance_sensor, dark_zone, sun_elevation, dark_below,
+   bright_above, off_when_bright, bright_minutes.
+6. `brightness` (collapsed): brightness_mode, brightness_min, brightness_dark_lux, brightness_full_lux.
+7. `off`: empty_wait, dim_percent, dim_wait, keep_manual.
+8. `advanced` (collapsed): auto_other_lights, other_lights, min_off_seconds, transition.
+
+Field errors keep the field key (Home Assistant shows them in the section). The panel's `schema` command sends
+the same fields flat, in this order; the panel groups them with the same sections and hides fields that do not
+apply: `on_when_dark` only with `turn_on` `when_dark`; the curve only with `ambient`; the illuminance
+sensor, `dark_below`, `bright_above`, other lights and the contributions only with `dark_source` `sensor`;
+`dark_zone` only with `zone`; `sun_elevation` only with `sun`.
 
 ## Engine (one per room, `engine.py`)
 
@@ -189,7 +269,7 @@ Status (`status` sensor, enum): `disabled` (switch off), `off` (lights off), `on
 `waiting` (nobody left, waiting before dimming), `dimmed` (dimmed, about to turn off).
 
 1. **Turn on** – on the rising edge of occupancy (after `on_delay` of continuous presence): if enabled, every
-   available room light is off, at least one is available, and (`only_when_dark` is false or dark is not
+   available room light is off, at least one is available, and (`turn_on` is `always`, or `when_dark` and dark is not
    `False`): wait until `min_off_seconds` have passed since each light's `last_changed`, check again, then
    `light.turn_on` the available lights: on/off lights without data, dimmable lights with `brightness_pct`
    from the brightness curve (computed on ambient light). Lights turned off by hand while the room is
@@ -239,11 +319,11 @@ Status (`status` sensor, enum): `disabled` (switch off), `off` (lights off), `on
    outside the 2 s without the same context, spoils it.
 
 5. **Turn on when it becomes dark** – when dark goes from `False` to `True` (not from `None`), with
-   `on_when_dark` and `only_when_dark`, the room enabled and occupied, no turn-on already pending and every
+   `on_when_dark` and `turn_on` `when_dark`, the room enabled and occupied, no turn-on already pending and every
    available room light off (at least one available): turn on as in step 1, without `on_delay` (the room is
    already occupied) but with the same `min_off_seconds` wait and recheck and the same brightness curve.
    Reason `became_dark`; a skip at the recheck is not recorded. Only on that transition: lights turned off by
-   hand once it is already dark stay off. Without `only_when_dark` the option is ignored (the lights were
+   hand once it is already dark stay off. Without `turn_on` `when_dark` the option is ignored (the lights were
    turned on at arrival). Rooms saved without the key take the default (true).
 
 6. **Goals and unreliable lights** (lights that drop their connection, commands that raise). Every turn-on
@@ -251,7 +331,7 @@ Status (`status` sensor, enum): `disabled` (switch off), `off` (lights off), `on
    turn-off (`empty`, `zone_timeout`, `bright`) the goal `off`.
    - **Reached** when every room light is available and in the goal state: the goal is cleared.
    - **Cleared** also when someone else changes a room light (their choice wins), when the room is disabled,
-     or when its reason stops holding: `on` when the room is no longer occupied, or with `only_when_dark`
+     or when its reason stops holding: `on` when the room is no longer occupied, or with `turn_on` `when_dark`
      when dark becomes `False`; `off` (empty) when the room is occupied again; `off` (`bright`) when dark
      becomes `True` again.
    - **Retries**: 10 s after each command the available lights not yet in the goal state get it again, up to
@@ -263,7 +343,7 @@ Status (`status` sensor, enum): `disabled` (switch off), `off` (lights off), `on
    - **Lights coming back** (unavailable/unknown → available): with a goal it does not match, the light gets
      the goal (turn-on after `min_off_seconds` from its last change, brightness from the curve), recorded as
      `turned_on`/`turned_off` with reason `light_back`. Without a goal, if the room is occupied and enabled,
-     dark is not `False` (with `only_when_dark`), every available light is off, nothing is pending and no
+     dark is not `False` (with `turn_on` `when_dark`), every available light is off, nothing is pending and no
      room light was turned off by someone else since the last arrival seen while running (at start: none
      seen, so this does not apply), the lights are turned on as at arrival, reason `light_back` (an arrival
      that happened while the light was unavailable).
@@ -288,7 +368,8 @@ Status (`status` sensor, enum): `disabled` (switch off), `off` (lights off), `on
 Every action records `last_action` = `{action, reason, at, detail}` with `action` in `turned_on`,
 `turned_off`, `dimmed`, `restored`, `skipped_on`, `failed` and `reason` a key: `presence_dark`,
 `presence_always`, `became_dark`, `light_back`, `bright`, `empty`, `zone_timeout`, `presence_back`,
-`changed_by_someone_else`, `not_dark`, `lights_already_on`, `disabled`. `detail` is null except for `failed`.
+`changed_by_someone_else`, `not_dark`, `lights_already_on`, `disabled`, `blocked` (0.4.0: an active rule
+has `block_on`; with `turn_on` `never` nothing is recorded). `detail` is null except for `failed`.
 `skipped_on` is recorded when presence arrives but the lights are not turned on (`not_dark`).
 `deadline`: ISO time of the next timed step (end of the wait, of the dimming, of the bright timer, or of
 the passage window while a light is on and no turn-off sequence runs), or null.
@@ -302,7 +383,7 @@ the passage window while a light is on and no turn-off sequence runs), or null.
 - **Pending turn-on** (`on_delay`, `min_off_seconds`): dropped when presence ends; when a room light is
   changed by someone else meanwhile, it is dropped and recorded as `skipped_on` / `changed_by_someone_else`.
   A turn-off sequence cancelled by someone else records no action (the last one stays).
-  `skipped_on` reasons: `not_dark`, `lights_already_on`, `disabled`, `changed_by_someone_else`.
+  `skipped_on` reasons: `not_dark`, `lights_already_on`, `disabled`, `changed_by_someone_else`, `blocked`.
 - **Zone**: a zone sensor turning on during the empty wait goes back to the zone wait, within the same
   `zone_wait` limit counted from the first zone wait; after the limit the zone is ignored.
 - **Dimming** is skipped when `dim_wait` is 0 (the lights go straight off).
@@ -328,7 +409,7 @@ One device per light zone ("Bright Rooms ‹zone name›", in the zone's area, `
 one device per room (area) with zones ("Bright Rooms ‹area name›", in the area, `via_device` the entry's
 device). Zone entities keep their unique ids (`<subentry_id>_<key>`), so their entity ids do not change.
 
-- Room device: `switch` **Automatic** (`area_automatic`, unique id `<entry_id>_area_<area_id>_automatic`):
+- Room device: `switch` **Automatic (all zones)** (`area_automatic`, unique id `<entry_id>_area_<area_id>_automatic`):
   on when any zone of the area is enabled; turning it on or off sets every zone of the area. A room left
   without zones loses its device.
 - `switch` **Automatic** (`automatic`): zone enabled; restored after a restart (default on).
@@ -342,7 +423,8 @@ device). Zone entities keep their unique ids (`<subentry_id>_<key>`), so their e
 ## WebSocket API
 
 Writes and `schema` are admin only. `rooms` and `subscribe` are open to every user, because the dashboard
-card uses them. Errors the frontend tells apart: `unauthorized`, `unknown_command` (not installed),
+card uses them. Errors the frontend tells apart (and translates by code; the message is only a detail):
+`unauthorized`, `unknown_command` (not installed),
 `not_found` (not set up), `not_loaded`; field errors of a save are keys of `error.<key>` (`invalid`, the
 validation errors above, or `base` for the whole form).
 
@@ -398,6 +480,12 @@ Types are in `frontend/src/types.ts`; snake_case keys as below.
   `{value: zone id, label: zone name}` of the other zones, by name) after `presence_sensors`, then
   `zone_sensors`.
 - `bright_rooms/contribution/set` `{room_id, entity_id, value: number|null}` (null = forget, learn again).
+- `bright_rooms/room/measure` `{room_id}` (admin, 0.4.0) → `{}`, or error `not_found`, `not_supported`
+  (no illuminance sensor, or `dark_source` not `sensor`), `busy` (already measuring). The progress and result
+  come in the snapshot (`measure`). `bright_rooms/room/measure_stop` `{room_id}` (admin) stops it (result
+  `stopped`, lights left as they are).
+- Snapshot additions (0.4.0): per zone `measure: {running, light, result, at}`, `blocked_by: [entity_id]`;
+  per light `last_rejection: str|null`.
 - `bright_rooms/settings/save` `{data}` → `{}` or `{errors}`. Settings left out keep their current value.
 - `rooms` and `subscribe` answer `not_found` when Bright Rooms is not set up and `not_loaded` when its entry is
   not loaded (no silent subscription). A subscription survives a reload of the entry (a room or the settings
@@ -430,6 +518,6 @@ opens the panel room page. Visual editor (title, rooms).
 As Tidy Rooms: `hacs.json` with `zip_release` and `filename: bright_rooms.zip`, minimum Home Assistant
 `2026.10.0`; workflows Tests (pytest with `pytest-homeassistant-custom-component`, frontend lint, typecheck,
 vitest, build), Validate (HACS action, hassfest), Release (checks the tag against `manifest.json` and
-`frontend/package.json`, builds, uploads the zip). Version 0.3.0. `manifest.json`: `single_config_entry`
+`frontend/package.json`, builds, uploads the zip). Version 0.4.0. `manifest.json`: `single_config_entry`
 true, `integration_type` "service", `iot_class` "calculated", `dependencies` ["light"],
 `after_dependencies` ["frontend", "http", "websocket_api"]. Brand icon in `custom_components/bright_rooms/brand`.

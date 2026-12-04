@@ -60,11 +60,6 @@ def test_first_active_band_wins() -> None:
     assert active_band([a, b], _at(0, 17)) is None
 
 
-def test_label() -> None:
-    assert _band(name="Dinner").label == "Dinner"
-    assert _band(start="7:05", end="09:00").label == "07:05–09:00"
-
-
 def test_next_boundary() -> None:
     bands = [_band(start="18:00", end="23:00")]
     assert next_boundary(bands, _at(0, 17, 30)) == _at(0, 18)
@@ -92,6 +87,10 @@ def test_validate_normalizes() -> None:
     assert errors == {}
     first, second, third = bands
     assert first == {
+        "entity": None,
+        "entity_state": None,
+        "brightness": None,
+        "block_on": None,
         "id": "keep",
         "name": "Dinner",
         "start": "18:00",
@@ -178,10 +177,6 @@ def test_light_and_time_band() -> None:
     assert band.active(_at(0, 20), _dark(True))
     assert not band.active(_at(0, 20), _dark(False))
     assert not band.active(_at(0, 12), _dark(True))
-    assert band.label == "18:00–23:00 · dark"
-    assert (
-        Band.from_data({"id": "y", "light": "bright", "on_delay": 1}).label == "bright"
-    )
 
 
 def test_days_without_a_time_window() -> None:

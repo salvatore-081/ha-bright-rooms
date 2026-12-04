@@ -1,5 +1,6 @@
 // WebSocket commands of the integration (custom_components/bright_rooms/websocket_api.py).
 
+import type { Localize } from "./localize";
 import type { HomeAssistant, SaveResult, SchemaResponse, Snapshot } from "./types";
 
 export const fetchSnapshot = (hass: HomeAssistant) =>
@@ -47,6 +48,13 @@ export const setContribution = (
     value,
   });
 
+/** Measure every light of a zone by itself; progress and result come in the snapshot. */
+export const measureRoom = (hass: HomeAssistant, roomId: string) =>
+  hass.callWS<null>({ type: "bright_rooms/room/measure", room_id: roomId });
+
+export const stopMeasure = (hass: HomeAssistant, roomId: string) =>
+  hass.callWS<null>({ type: "bright_rooms/room/measure_stop", room_id: roomId });
+
 export const saveSettings = (hass: HomeAssistant, data: Record<string, unknown>) =>
   hass.callWS<SaveResult>({ type: "bright_rooms/settings/save", data });
 
@@ -61,3 +69,16 @@ export const errorMessage = (err: unknown): string => {
 
 export const errorCode = (err: unknown): string | undefined =>
   err && typeof err === "object" ? (err as { code?: string }).code : undefined;
+
+/**
+ * An error of callWS in words: the text of its code (ws_error.<code>), with
+ * the integration's message as a detail; the message alone for an unknown code.
+ */
+export const errorText = (err: unknown, t: Localize): string => {
+  const code = errorCode(err);
+  const message = err && typeof err === "object" ? (err as { message?: string }).message : "";
+  const key = `ws_error.${code}`;
+  const text = code ? t(key) : key;
+  if (text === key) return errorMessage(err);
+  return message && message !== code ? `${text} (${message})` : text;
+};
